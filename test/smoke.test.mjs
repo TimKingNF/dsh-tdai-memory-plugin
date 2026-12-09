@@ -7,7 +7,7 @@ import {
   renderPreamble,
   renderSessionContext,
   renderUserL3,
-  renderUserL2,
+  renderL2Entries,
   renderRecalledL1,
   renderRecalledSkills,
   renderRecallPrinciples,
@@ -199,7 +199,7 @@ const allRendered = [
   preambleAll,
   block,
   renderUserL3(L3_FIXTURE),
-  renderUserL2(L3_FIXTURE),
+  renderL2Entries(L3_FIXTURE[0].l2Entries),
   renderKnowledgeRouteBlock(knowledgeFixture),
   renderRecallPrinciples(),
   renderRecalledL1([{ id: '1', type: 'rule', content: 'remember X', score: 0.9 }]),
@@ -312,21 +312,16 @@ assert.ok(!recalled.includes('Helper') && !recalled.includes('合集'), '不得�
 assert.match(renderRecalledL1([{ type: 'rule', content: 'no score' }]), /^1\. \[rule\] \[src=/m,
   '没有 score 时不应留下空方括号')
 
-// renderUserL3 / renderUserL2：两个裸标签块，无外层画像信封、无归属属性
+// renderUserL3：裸标签块，无外层画像信封、无归属属性
 assert.equal(renderUserL3([]), '', '没有 L3 时不注入空块')
-assert.equal(renderUserL2([]), '', '没有 L2 时不注入空块')
 const l3Block = renderUserL3(L3_FIXTURE)
 assert.ok(l3Block.startsWith('<tdai_user_L3_core_memory>\npersona text\n</tdai_user_L3_core_memory>'),
   'L3 块只装正文、不写引子、不带属性')
-const l2Block = renderUserL2(L3_FIXTURE)
+assert.ok(!l3Block.includes('<profile'), '不得再有 <profile> 外层/归属标签')
+// L2 的 system 段（tdai:user-l2）已删：L2 只走动态召回，渲染入口是 renderL2Entries
+const l2Block = renderL2Entries(L3_FIXTURE[0].l2Entries)
 assert.ok(l2Block.startsWith('<tdai_recalled_L2_scene_index>') && l2Block.includes('- `/scenes/deploy` — how to deploy'),
   'L2 行格式：- `path` — summary')
-assert.ok(!l3Block.includes('<profile') && !l2Block.includes('<profile'), '不得再有 <profile> 外层/归属标签')
-// L2 按 path 去重（单身份后是防御性保留）
-{
-  const dup = renderUserL2([{ l2Entries: [{ path: 'a.md', summary: 'x' }, { path: 'a.md', summary: 'y' }] }])
-  assert.equal(dup.split('\n').filter((l) => l.startsWith('- ')).length, 1, '同一 path 只渲染一行')
-}
 // L3 多段（防御性数组）按空行拼接
 assert.ok(renderUserL3([{ l3: { content: 'A' } }, { l3: { content: 'B' } }]).includes('A\n\nB'), 'L3 多段用空行拼接')
 

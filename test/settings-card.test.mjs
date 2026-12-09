@@ -59,7 +59,7 @@ for (const key of cardKeys) {
 }
 // 反向：schema 里剩下的字段是**有意只走 env** 的，列出来防止有人误删了面板入口
 // （apiKeyEnv 是"密钥所在的环境变量名"，属于部署期配置，不该让用户往面板里填）
-const PANEL_LESS_BY_DESIGN = ['apiKeyEnv', 'l2Ranking', 'l2BlockBudgetChars', 'l2MinRatio', 'timeoutMs', 'recallTimeoutMs', 'assetLoadBudgetMs', 'assetRetryCooldownMs']
+const PANEL_LESS_BY_DESIGN = ['apiKeyEnv', 'l2BlockBudgetChars', 'l2MinRatio', 'timeoutMs', 'recallTimeoutMs', 'assetLoadBudgetMs', 'assetRetryCooldownMs']
 for (const key of SCHEMA_KEYS) {
   if (PANEL_LESS_BY_DESIGN.includes(key)) continue
   assert.ok(cardKeys.includes(key), `schema 字段 "${key}" 在面板里没有入口，也不在 PANEL_LESS_BY_DESIGN 白名单里`)

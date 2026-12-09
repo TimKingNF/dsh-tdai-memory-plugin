@@ -23,7 +23,7 @@ import {
   renderPreamble,
   renderSessionContext,
   renderUserL3,
-  renderUserL2,
+  renderL2Entries,
   renderRecalledSkills,
   renderRecallPrinciples,
   renderKnowledgeRouteBlock,
@@ -153,9 +153,9 @@ const knowledge = [{
   repo_url: 'https://github.com/acme/repo.git', repo_slug: 'acme/repo', branch: 'main', name: 'repo 索引',
 }]
 
-// ── 渲染各块（2026-12 排版对齐后的 5 个 system 段，§1 T0–T4）──────────────────
+// ── 渲染各块（2026-12 排版对齐后的 4 个 system 段，§1 T0–T3）──────────────────
 //
-// blocks 表只有**常驻 system 前缀**的 5 段；`tdai_recall_usage_principles`（T5）、
+// blocks 表只有**常驻 system 前缀**的 4 段；`tdai_recall_usage_principles`（T5）、
 // `tdai_recalled_L1_memories`（T6）、`tdai_recalled_skills`（T7）随消息尾部走，
 // 在下面单列观测，不占常驻预算。persona 指针句（`SESSION_CONTEXT_POINTER`）既不在
 // blocks 也不进基线 —— 它住在 DSH 的 persona 槽（order 0），体积只做观测打印。
@@ -163,7 +163,6 @@ const blocks = {
   'tdai:preamble': renderPreamble({ identity: true, memory: true, knowledge: true, skills: true }),
   'tdai:session-context': renderSessionContext(agent),
   'tdai:user-l3': renderUserL3(profiles),
-  'tdai:user-l2': renderUserL2(profiles),
   'tdai:knowledge-tools': renderKnowledgeRouteBlock(knowledge),
 }
 const sizes = Object.fromEntries(Object.entries(blocks).map(([k, v]) => [k, Buffer.byteLength(v, 'utf8')]))
@@ -196,7 +195,7 @@ const recallPrinciplesBytes = Buffer.byteLength(renderRecallPrinciples(), 'utf8'
 // 单独观测：persona 槽那句英文指引（`SESSION_CONTEXT_POINTER`）。
 //
 // **刻意不进 blocks、不进 UPPER_BOUNDS、也不进基线**（契约要求）：它住在 DSH 的
-// persona 槽（`deployment:persona-prefix`，order 0），不属于本插件的 5 个 system 段；
+// persona 槽（`deployment:persona-prefix`，order 0），不属于本插件的 4 个 system 段；
 // 而且它的"块非空才写"条件由 sections.mjs 单独判定。这里只打印字节，供验收表引用。
 // 参考值：改造前 222 B → T1 后 233 B → t19 改措辞后 294 B。
 const pointerBytes = Buffer.byteLength(SESSION_CONTEXT_POINTER, 'utf8')
@@ -228,7 +227,7 @@ console.log(`  ${agentPromptBytes.toString().padStart(6)}  <tdai_agent_session_c
 console.log(`  ${pointerBytes.toString().padStart(6)}  persona 槽指引句（SESSION_CONTEXT_POINTER；不在 blocks / 基线 / 上界里）`)
 
 // ── 硬上界：**改造后的目标值**，涨过就是回退 ──────────────────────────────────
-// 2026-12 排版对齐后的 5 段（docs/prompt-layout-alignment.zh-CN.md §6 第 21 项）。
+// 2026-12 排版对齐后的 4 段（docs/prompt-layout-alignment.zh-CN.md §6 第 21 项）。
 // 上界按"当前样例实测 + 约 20% 余量"设：样例涨上来先问「这句谁没它就会认错」。
 // 旧的 `(context-map)` / `(memory-tools-guide)` 两项随两段删除而移除（职责并入总纲）。
 const UPPER_BOUNDS = {
@@ -241,7 +240,6 @@ const UPPER_BOUNDS = {
   // 上界只管"信封 + 样例规模不涨"，真正的上限由 L3_MAX_CHARS 把关。
   'tdai:user-l3': 3600,
   // L2 裸标签块：样例 3 条索引 → 353 B。条数由 `l2Limit`（面板）控制。
-  'tdai:user-l2': 500,
   // 知识能力已改成 DSH runtime skill：system 里只剩一行路由信息（数千字节 → 数百字节），
   // 完整判据与 curl 配方在 skill 正文里按需加载。见 test/knowledge-skill.test.mjs。
   // 注意：**skill 正文不计入这里的预算** —— 它只在模型调用 `skill` 工具时才进上下文。

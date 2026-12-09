@@ -18,7 +18,6 @@
  *
  *   读侧总开关 enabled
  *     ├─ 记忆召回 recallEnabled（L1 recallLimit + L2 l2Limit）
- *     │    └─ L2 相关性排序总闸 l2Ranking（仅部署期，逃生舱）
  *     ├─ 云端 skill 召回 skillsEnabled（skillRecallLimit / skillRecallMinScore）
  *     ├─ System prompt 注入 injectionEnabled
  *     │    ├─ sessionContextEnabled（块 = [Your Role] + [Your Rules]）

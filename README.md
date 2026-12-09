@@ -74,8 +74,7 @@ Everything is injected through **native DSH interfaces**; the request body is ne
 | `tdai:preamble` | system section | same | 519 | **opening preamble** (no tag): identity pointer, L0–L3 layering, tag responsibilities, tool note; pruned per capability facet |
 | `tdai:session-context` | system section | `systemPrompt.section` | **10300** | the `<tdai_agent_session_context>` envelope: **`[Your Role]` (role prompt) + `[Your Rules]` (rules prompt)**; deliberately the **last** system section (after `deployment:persona-suffix`) so it sits right before the user turn |
 | `tdai:user-l3` | system section | same | 520 | `<tdai_user_L3_core_memory>`: the current user's long-term profile (L3 body) |
-| `tdai:user-l2` | system section | same | 521 | **empty placeholder**: `<tdai_recalled_L2_scene_index>` is injected with each turn's recall message by default; only `l2Ranking=false` renders it here again (raw `/v3/scenario/ls` order) |
-| `tdai:knowledge-tools` | system section | same | 522 | `<tdai_knowledge_tools>`: one-line routing for team knowledge resources (off by default) |
+| `tdai:knowledge-tools` | system section | same | 521 | `<tdai_knowledge_tools>`: one-line routing for team knowledge resources (off by default) |
 | `tdai-team-knowledge` | DSH runtime skill | `skills.register` | — | full criteria + resource list + tool inventory, **loaded on demand** |
 | `tdai:state` | runtime context | `systemPrompt.context` | 560 | runtime status snapshot, delivered as a **user-role message**, never in system |
 | `<tdai_recall_usage_principles>` | pre-step | `agent/pre-step` (same message as L1) | — | eight "how to read this batch" rules **before** the recall block (**off by default**; constrains reading only, never the task; excluded from the 4,000-char budget; not generated when L1 recall is empty) |
@@ -328,7 +327,7 @@ The read side is therefore split into four facets (`lib/subagent.mjs`). A child 
 | Facet | Child default | What it covers |
 | --- | --- | --- |
 | `identity` | off | `tdai:session-context` (**`[Your Role]` / `[Your Rules]`**) and the English pointer in the persona slot |
-| `memory` | off | `tdai:user-l3` / `tdai:user-l2` (L3 profile + L2 index), L1 recall, `tdai:state` snapshot |
+| `memory` | off | `tdai:user-l3` (L3 profile), L1 recall, `tdai:state` snapshot |
 | `skills` | off | cloud-skill **recall on demand** (per-turn `<tdai_recalled_skills>`) |
 | `knowledge` | **on** | knowledge assets, the `tdai:knowledge-tools` route, the `tdai-team-knowledge` skill and the knowledge tools |
 

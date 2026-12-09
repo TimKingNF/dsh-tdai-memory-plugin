@@ -69,8 +69,7 @@ API**（host 侧 `settings.register()`，加上 client 侧 `settingsScope` 服�
 | `tdai:preamble` | system section | 同上 | 519 | **开篇总纲**（无标签）：身份指针、L0–L3 记忆分层、标签职责清单、工具说明；按能力面裁剪 |
 | `tdai:session-context` | system section | 同上 | **10300** | `<tdai_agent_session_context>` 信封：**`[Your Role]`（角色定位 prompt）+ `[Your Rules]`（规则固定 prompt）**；故意排成**最后**一段 system（排在 `deployment:persona-suffix` 之后），紧贴 user turn |
 | `tdai:user-l3` | system section | 同上 | 520 | `<tdai_user_L3_core_memory>`：当前用户的长期档案（L3 正文） |
-| `tdai:user-l2` | system section | 同上 | 521 | **空段占位**：`<tdai_recalled_L2_scene_index>` 默认随每轮召回消息注入（见下一行）；`l2Ranking=false` 时才回到这里按 ls 原顺序渲染 |
-| `tdai:knowledge-tools` | system section | 同上 | 522 | `<tdai_knowledge_tools>`：团队知识资源的**一行路由**（默认关） |
+| `tdai:knowledge-tools` | system section | 同上 | 521 | `<tdai_knowledge_tools>`：团队知识资源的**一行路由**（默认关） |
 | `tdai-team-knowledge` | DSH runtime skill | `skills.register` | — | 完整判据 + 资源清单 + 工具清单，**按需加载** |
 | `tdai:state` | runtime context | `systemPrompt.context` | 560 | 运行时状态快照，作为 **user 角色消息**进消息列表，不进 system |
 | `<tdai_recall_usage_principles>` | pre-step | `agent/pre-step`（与 L1 同一条消息） | — | 召回块**之前**的八条「怎么读这批记忆」约定（**默认关**；只约束读法、不改本轮任务；不占 4000 字符预算；没有 L1 召回时不生成） |
@@ -302,7 +301,7 @@ section，并且同样触发进程级的监听。不设策略时的实测后果�
 | 能力面 | 子会话默认 | 它管什么 |
 | --- | --- | --- |
 | `identity` | 关 | `tdai:session-context`（**`[Your Role]` / `[Your Rules]`**），以及 persona 槽里那句英文指引 |
-| `memory` | 关 | `tdai:user-l3` / `tdai:user-l2`（L3 画像 + L2 索引）、L1 召回、`tdai:state` 快照 |
+| `memory` | 关 | `tdai:user-l3`（L3 画像）、L1 召回、`tdai:state` 快照 |
 | `skills` | 关 | 云端 skill **按需召回**（每轮 `<tdai_recalled_skills>`） |
 | `knowledge` | **开** | 知识资产、`tdai:knowledge-tools` 路由、`tdai-team-knowledge` skill、知识工具 |
 

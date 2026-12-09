@@ -223,7 +223,6 @@ async function assemble(harness, session) {
       { name: 'tdai:preamble', text: '' },
       { name: 'tdai:session-context', text: '' },
       { name: 'tdai:user-l3', text: '' },
-      { name: 'tdai:user-l2', text: '' },
       { name: 'tdai:knowledge-tools', text: '' },
       { name: 'deployment:persona-prefix', text: 'base persona' },
     ],
@@ -415,8 +414,7 @@ try {
           { name: 'tdai:preamble', text: '' },
           { name: 'tdai:session-context', text: '' },
           { name: 'tdai:user-l3', text: '' },
-          { name: 'tdai:user-l2', text: '' },
-          { name: 'tdai:knowledge-tools', text: '' },
+              { name: 'tdai:knowledge-tools', text: '' },
           { name: 'deployment:persona-prefix', text: 'base persona' },
         ],
         contexts: [], tools: [], variables: {},
@@ -435,7 +433,7 @@ try {
     )
     assert.ok(textOf(newResult, 'tdai:session-context').includes('<tdai_agent_session_context>'), '普通会话仍应注入身份')
     assert.ok(textOf(newResult, 'tdai:user-l3').includes('<tdai_user_L3_core_memory>'), '普通会话仍应注入 L3 画像')
-    assert.ok(textOf(newResult, 'tdai:user-l2').includes('<tdai_recalled_L2_scene_index>'), '普通会话仍应注入 L2 索引')
+    assert.equal(textOf(newResult, 'tdai:user-l2'), '', 'L2 已迁到召回消息，system 段不再存在')
 
     // 普通会话的召回也逐字一致（新策略多了 skillInject 字段，不能改变 query 口径）。
     const recallHarness = (policy) => {
@@ -474,7 +472,7 @@ try {
       const result = await assemble(h, BOT)
       assert.equal(textOf(result, 'tdai:session-context'), '', 'Bot 会话不应注入 <tdai_agent_session_context>')
       assert.equal(textOf(result, 'tdai:user-l3'), '', 'Bot 会话不应注入 <tdai_user_L3_core_memory>')
-      assert.equal(textOf(result, 'tdai:user-l2'), '', 'Bot 会话不应注入 <tdai_recalled_L2_scene_index>')
+      assert.equal(textOf(result, 'tdai:user-l2'), '', 'L2 已迁到召回消息，Bot 会话同样没有该段')
       assert.ok(textOf(result, 'tdai:preamble').length > 0, 'Bot lean 下总纲仍按 skills 面裁剪后注入')
       assert.equal(stateTextOf(h, BOT), '', 'Bot 会话不应有 tdai:state 快照（记忆面）')
 

@@ -405,14 +405,6 @@ export function resolveConfig(config = {}) {
      */
     l2Limit: numOpt(config.l2Limit, 3),
     /**
-     * L2 相关性召回（BM25）总闸，**默认开**。
-     *
-     * `false` = 逃生舱：退回改造前的形态（`<tdai_recalled_L2_scene_index>` 住 system section、
-     * 按 `/v3/scenario/ls` 原始顺序取前 K 条）。出问题时可单行 patch 退回去，不必回滚代码。
-     * 唯一行为差异：摘要不再截 200 字符（见 lib/prompts.mjs 的 l2Row）。
-     */
-    l2Ranking: boolOpt(config.l2Ranking, true),
-    /**
      * L2 块整块预算（字符），0 = 不限。
      *
      * 摘要不截断，所以单条可能很长（现状最长 8,530 字符）。超预算时**整条跳过**、

@@ -271,7 +271,7 @@ function recalledMessage(messages) {
       {
         // L2 归「记忆召回」开关（2026-12-09 起）：这一臂只测 L2，L1 检索返回空即可。
         enabled: true, recallEnabled: true, profileMemoryEnabled: true, injectionEnabled: false,
-        l2Ranking: true, l2Limit: 2, l2MinRatio: 0.1, l2BlockBudgetChars: 6000, ...overrides,
+        l2Limit: 2, l2MinRatio: 0.1, l2BlockBudgetChars: 6000, ...overrides,
       },
       l2Runtime(),
     )
@@ -294,10 +294,6 @@ function recalledMessage(messages) {
   // (b) 两条都命中：听 l2Limit。
   const two = await run('睡眠 和 账本 都说说')
   assert.equal(rowsOf(two).length, 2, '两条都命中时按 l2Limit=2 取')
-
-  // (c) l2Ranking=false 是逃生舱：不再往消息里塞 L2（改由 system 段负责，避免两处重复）。
-  const off = await run('我最近睡眠数据断流，怎么办', { l2Ranking: false })
-  assert.ok(!off.includes('<tdai_recalled_L2_scene_index>'), 'l2Ranking=false 时不注入消息块')
 
   // (c2) 关掉「记忆召回」：L2 与 L1 一起停（2026-12-09 起 L2 归 recallEnabled，
   //      不再挂在 profileMemoryEnabled 下 —— 那是从 system 常驻迁到召回消息时的遗留）。

@@ -228,13 +228,12 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
     ['tdai:preamble', SECTION_ORDERS.preamble],
     ['tdai:session-context', SECTION_ORDERS.sessionContext],
     ['tdai:user-l3', SECTION_ORDERS.userL3],
-    ['tdai:user-l2', SECTION_ORDERS.userL2],
     ['tdai:knowledge-tools', SECTION_ORDERS.knowledgeTools],
   ]
   assert.deepEqual(
-    [SECTION_ORDERS.preamble, SECTION_ORDERS.userL3, SECTION_ORDERS.userL2, SECTION_ORDERS.knowledgeTools],
-    [519, 520, 521, 522],
-    '主段必须是 519–522 连号（session-context 已单独挪到 10300）',
+    [SECTION_ORDERS.preamble, SECTION_ORDERS.userL3, SECTION_ORDERS.knowledgeTools],
+    [519, 520, 521],
+    '主段必须是 519–521 连号（session-context 在 10300，user-l2 段已删）',
   )
   assert.equal(SECTION_ORDERS.sessionContext, 10300, 'session-context 单独在 10300（persona-suffix 10200 之后）')
   assert.equal(SECTION_ORDERS.stateContext, 560, '状态快照走 context 通道，order 560')
@@ -253,7 +252,7 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
 // ── 3) 首次求值必须为空（动态 section 只是占位）───────────────────────────────
 {
   const { sections } = fakeHost({ asset: sampleAsset })
-  for (const name of ['tdai:preamble', 'tdai:session-context', 'tdai:user-l3', 'tdai:user-l2', 'tdai:knowledge-tools']) {
+  for (const name of ['tdai:preamble', 'tdai:session-context', 'tdai:user-l3', 'tdai:knowledge-tools']) {
     assert.equal(sections.get(name).text(ctxFor()), '', `${name} 的同步 text 必须是空串占位`)
   }
 }
@@ -271,7 +270,7 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
   assert.ok(rendered.includes('<tdai_agent_session_context>\n[Your Role]'), '身份块应被注入')
   assert.ok(rendered.includes('你的角色与规则写在'), '开篇总纲应被注入')
   assert.ok(rendered.includes('<tdai_user_L3_core_memory>\nL3-MARKER'), 'L3 块应被注入')
-  assert.ok(rendered.includes('<tdai_recalled_L2_scene_index>\n- `scenes/a.md` — L2-SUMMARY-MARKER'), 'L2 块应被注入')
+  assert.ok(!rendered.includes('<tdai_recalled_L2_scene_index>\n- `'), 'L2 块不得再出现在 system prompt 里（已迁到动态召回；总纲清单行不算）')
   assert.ok(rendered.includes('<tdai_knowledge_tools>'), '知识路由块应被注入')
   // 旧包装 / 旧标签不得再出现（§8 静态断言"lib 内无 <profile"在测试层的对应物）
   for (const legacy of ['<tdai_profile_memory>', '<profile', 'owner="self"', '<context_map>',
@@ -292,7 +291,8 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
   const sessionCtx = at('<tdai_agent_session_context>\n[Your Role]')
   // 总纲的清单行也含同样标签名：定位真实块要带块内正文锚点。
   const l3 = at('<tdai_user_L3_core_memory>\nL3-MARKER')
-  const l2 = at('<tdai_recalled_L2_scene_index>\n- `scenes/a.md` — L2-SUMMARY-MARKER')
+  // L2 已完全迁到动态召回：system 里不再有这一段（2026-12-10 删除）。
+  assert.ok(!rendered.includes('<tdai_recalled_L2_scene_index>\n- `'), 'L2 块不得再出现在 system prompt 里')
   const knowledge = at('<tdai_knowledge_tools>\n团队知识库已绑定')
   const planPolicy = at('PLAN-POLICY-MARKER')
   const teamPolicy = at('TEAM-POLICY-MARKER')
@@ -300,12 +300,12 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
 
   assert.ok(persona < preamble, '总纲应在 persona(0) 之后')
   assert.ok(preamble < sessionCtx, '总纲(519)应在身份块(520)之前')
-  assert.ok(preamble < l3 && l3 < l2 && l2 < knowledge, '主段必须按 519→520→521→522 排')
+  assert.ok(preamble < l3 && l3 < knowledge, '主段必须按 519→520→521 排')
   // session-context 于 2026-12-09 挪到 10300：排在 tool 段(1000+) 之后，成为 system 最后一段。
   assert.ok(toolRead < sessionCtx,
     'session-context(10300) 必须在 tool 段之后——它是 system prompt 的最后一段')
   // 分带不变式：主段整体落在 deployment:persona(0) 之后、team:policy(600) 之前。
-  // 与 plan:policy(500) 的关系是"各占各的"：我们的连号段(519–522)整体在 500 之后，
+  // 与 plan:policy(500) 的关系是"各占各的"：我们的连号段(519–521)整体在 500 之后，
   // 但 team:policy(600) 才是不能越过的边界——越过就进了策略带。
   assert.ok(knowledge < teamPolicy, '主段必须整体位于 team:policy(600) 之前，不得进入 610–799 策略带')
   assert.ok(knowledge < toolRead, '主段必须整体位于 tool:*(1000+) 之前')

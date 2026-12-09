@@ -31,6 +31,18 @@
 
 ## [Unreleased]
 
+### 读侧：删除 `tdai:user-l2` system 段（L2 只走动态召回）
+
+- `tdai:user-l2`（order 521）删除：L2 场景索引从 2026-12 起随每轮召回消息注入，该段默认恒空，
+  只有 `l2Ranking=false` 的逃生舱才会渲染内容。
+- 逃生舱一并删除：`l2Ranking` 配置项（含 `TDAI_MEMORY_L2_RANKING` env 映射、schema 与
+  PATCH_ONLY 白名单、`renderUserL2` 渲染函数）全部下线——段没了，“退回 system” 无处可退。
+  如需“关掉 L2”，用「记忆召回」总开关。
+- order 压实：主段 519（总纲）/ 520（L3）/ 521（knowledge）；`tdai:session-context` 仍在
+  10300（system 最后一段）。
+- 测试：`load` 段数 5→4、`section-registry` 段表与端到端断言、`sections` / `subagent` /
+  `dsbot-readside` 段名列表、`prompt-budget` blocks 表与基线、`settings-card` PATCH_ONLY 白名单。
+
 ### 读侧：召回改全局替换、材料前置、session-context 移到 system 末尾
 
 - **全局替换**：`agent/pre-step` 先把 `decision.messages` 里所有本插件 notice

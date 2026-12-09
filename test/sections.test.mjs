@@ -12,8 +12,7 @@ function harness(cfgOverrides = {}, assetOverrides = {}) {
     sessionContextEnabled: true, profileMemoryEnabled: true,
     agentPromptKeepBase: false,
     // 默认走逃生舱（L2 渲染在 system 段），让下面的行格式断言有意义；
-    // 相关性召回那一支（l2Ranking=true → 段恒空）在 1c-2 单测。
-    l2Ranking: false,
+    // L2 已完全迁到动态召回（system 段删除），这里不再需要 l2Ranking 夹具。
     skillsEnabled: true, knowledgeEnabled: false,
     serviceId: 'svc', teamId: 't', agentId: 'a', userId: 'u',
     ...cfgOverrides,
@@ -58,7 +57,6 @@ async function runAssemble(listeners, sessionId = 's1') {
       { name: 'tdai:preamble', text: '' },
       { name: 'tdai:session-context', text: '' },
       { name: 'tdai:user-l3', text: '' },
-      { name: 'tdai:user-l2', text: '' },
       { name: 'tdai:knowledge-tools', text: '' },
     ],
     contexts: [],
@@ -93,14 +91,8 @@ const sectionOf = (result, name) => result.sections.find((s) => s.name === name)
   // 1c) L3 / L2 各是一个裸标签块
   assert.ok(sectionOf(result, 'tdai:user-l3').text.startsWith('<tdai_user_L3_core_memory>\npersona\n</tdai_user_L3_core_memory>'),
     'L3 块只装正文')
-  assert.ok(sectionOf(result, 'tdai:user-l2').text.includes('- `scenes/a.md` — 场景 A'), 'L2 行格式')
-  assert.ok(!sectionOf(result, 'tdai:user-l2').text.includes('<tdai_profile_memory>'), '不再有外层画像信封')
-  // 1c-2) L2 相关性召回（默认开）：这一段**恒空**，内容随每轮召回消息注入（lib/recall.mjs）。
-  //       assemble 拿不到本轮问题、且每轮变的 system 段会打掉前缀缓存 —— 这就是迁走的原因。
-  {
-    const ranked = await runAssemble(harness({ l2Ranking: true }).listeners)
-    assert.equal(sectionOf(ranked, 'tdai:user-l2').text, '', 'l2Ranking 开时 system 里不得再有 L2 块')
-  }
+  // L2 已完全迁到动态召回：system 里不再有 tdai:user-l2 段（2026-12-10 删除）
+  assert.equal(sectionOf(result, 'tdai:user-l2'), undefined, 'tdai:user-l2 段已删除（L2 只走动态召回）')
   // 1d) 别人的段不许动
   const identity = sectionOf(result, 'harness:identity')
   assert.equal(identity.text, 'You are an AI agent.', '非本插件 section 不应被改动')
@@ -127,7 +119,7 @@ const sectionOf = (result, name) => result.sections.find((s) => s.name === name)
 {
   const { listeners } = harness({ injectionEnabled: false })
   const result = await runAssemble(listeners)
-  for (const name of ['tdai:preamble', 'tdai:session-context', 'tdai:user-l3', 'tdai:user-l2']) {
+  for (const name of ['tdai:preamble', 'tdai:session-context', 'tdai:user-l3']) {
     assert.equal(sectionOf(result, name).text, '', `injection 关闭时 ${name} 应保持空`)
   }
   const persona = sectionOf(result, 'deployment:persona-prefix')
@@ -150,7 +142,7 @@ const sectionOf = (result, name) => result.sections.find((s) => s.name === name)
   const result = await runAssemble(listeners)
   assert.equal(sectionOf(result, 'tdai:session-context').text, '', '资产不可用时身份块保持空且不崩')
   assert.equal(sectionOf(result, 'tdai:user-l3').text, '', '资产不可用时 L3 保持空')
-  assert.equal(sectionOf(result, 'tdai:user-l2').text, '', '资产不可用时 L2 保持空')
+  assert.equal(sectionOf(result, 'tdai:user-l2'), undefined, '资产不可用时 L2 段也不存在（段已删）')
   const preamble = sectionOf(result, 'tdai:preamble')
   assert.ok(preamble.text.includes('你的角色与规则') && preamble.text.includes('记忆分四层'),
     '总纲不依赖资产：拉取失败时仍完整注入')
@@ -224,7 +216,6 @@ const sectionOf = (result, name) => result.sections.find((s) => s.name === name)
       { name: 'tdai:preamble', text: '' },
       { name: 'tdai:session-context', text: '' },
       { name: 'tdai:user-l3', text: '' },
-      { name: 'tdai:user-l2', text: '' },
       { name: 'tdai:knowledge-tools', text: '' },
     ],
     contexts: [], tools: [], variables: {},
@@ -235,7 +226,7 @@ const sectionOf = (result, name) => result.sections.find((s) => s.name === name)
   assert.equal(persona.text, 'You are a coding agent.', '子会话不应继承父 agent 的人格 prompt')
   assert.equal(sectionOf(result, 'tdai:session-context').text, '', '子会话不注入会话上下文（既有行为不变）')
   assert.equal(sectionOf(result, 'tdai:user-l3').text, '', '子会话不注入 L3')
-  assert.equal(sectionOf(result, 'tdai:user-l2').text, '', '子会话不注入 L2')
+  assert.equal(sectionOf(result, 'tdai:user-l2'), undefined, '子会话同样没有 L2 段（段已删）')
   // §8 组合矩阵「子会话（默认策略）」：知识块与工具照常，总纲里没有身份 / 记忆段落
   assert.ok(sectionOf(result, 'tdai:knowledge-tools').text.includes('<tdai_knowledge_tools>'),
     '子会话的知识路由照常注入')

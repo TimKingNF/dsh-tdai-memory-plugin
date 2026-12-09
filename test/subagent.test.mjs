@@ -54,10 +54,8 @@ const BASE = {
   subagentInjectionEnabled: false, subagentCaptureEnabled: false,
   serviceId: 'svc', teamId: 't', agentId: 'a', userId: 'u', taskId: undefined,
   recallLimit: 5, recallTimeoutMs: 3000,
-  // 这个文件验的是子会话 / 父会话的**能力面**，不是 L2 排序，所以固定走逃生舱
-  // （l2Ranking=false → L2 住 system 段：父会话有、子会话没，断言最直接）。
-  // 相关性召回不走 section，在 test/recall.test.mjs 5e 单独验。
-  l2Ranking: false,
+  // 这个文件验的是子会话 / 父会话的**能力面**，不是 L2 排序。
+  // L2 已完全迁到动态召回（system 段删除），改为在 test/recall.test.mjs 单独验。
 }
 
 const FULL_FACETS = { identity: true, memory: true, skills: true, knowledge: true }
@@ -145,7 +143,6 @@ const FULL_FACETS = { identity: true, memory: true, skills: true, knowledge: tru
         { name: 'tdai:preamble', text: '' },
         { name: 'tdai:session-context', text: '' },
         { name: 'tdai:user-l3', text: '' },
-        { name: 'tdai:user-l2', text: '' },
         { name: 'tdai:knowledge-tools', text: '' },
       ],
       contexts: [], tools: [], variables: {},
@@ -157,7 +154,7 @@ const FULL_FACETS = { identity: true, memory: true, skills: true, knowledge: tru
 
   // (a) 父会话：3 段都注入、知识 skill 注册、状态快照有内容、资产照常加载
   const parentResult = await assemble(PARENT)
-  for (const name of ['tdai:preamble', 'tdai:session-context', 'tdai:user-l3', 'tdai:user-l2', 'tdai:knowledge-tools']) {
+  for (const name of ['tdai:preamble', 'tdai:session-context', 'tdai:user-l3', 'tdai:knowledge-tools']) {
     assert.ok(text(parentResult, name).length > 0, `父会话应注入 ${name}`)
   }
   assert.equal(skills.length, 1, '父会话应注册知识 skill')
@@ -182,7 +179,7 @@ const FULL_FACETS = { identity: true, memory: true, skills: true, knowledge: tru
   ensureCalls = 0
   ensurePolicies.length = 0
   const childResult = await assemble(CHILD)
-  for (const name of ['tdai:session-context', 'tdai:user-l3', 'tdai:user-l2']) {
+  for (const name of ['tdai:session-context', 'tdai:user-l3']) {
     assert.equal(text(childResult, name), '', `子会话不应注入 ${name}`)
   }
   assert.ok(text(childResult, 'tdai:knowledge-tools').includes('<tdai_knowledge_tools>'),
