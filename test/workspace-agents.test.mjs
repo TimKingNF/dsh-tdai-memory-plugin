@@ -122,13 +122,12 @@ const BASE = {
   assert.equal(identityComplete(miss.cfg), false, '未命中工作区仍然不完整')
 }
 
-// ── 6) 不覆盖服务 / 用户 / task：用户维度共用同一个人 ───────────────────────
+// ── 6) 不覆盖服务 / 用户：用户维度共用同一个人 ──────────────────────────────
 {
-  const cfg = resolveConfig({ ...BASE, taskId: 'task-x' })
+  const cfg = resolveConfig({ ...BASE })
   const hit = identityForWorkspace(cfg, '/mnt/d/repo/a').cfg
   assert.equal(hit.serviceId, 'default')
   assert.equal(hit.userId, 'usr')
-  assert.equal(hit.taskId, 'task-x')
 }
 
 console.log('workspace agents tests passed: 默认关 / 路径归一 / 规则归一 / 全量与部分覆盖 / 补全身份 / 未命中回落')

@@ -8,11 +8,11 @@ DeepSeek Harness: **context recall and injection** inside a DSH session (read pa
 
 Relationship to [DSH-TDAI-Memory-Adapter](https://github.com/Vocllum/DSH-TDAI-Memory-Adapter):
 this project keeps that adapter's skeleton (auto recall + turn capture + read-only tools) and ports
-MemoryProxy's core memory capabilities — L2/L3 injection, self + borrowed L1 recall, Skill/Knowledge
-injection, `session_context` — **natively into the DSH process**. No MemoryProxy forwarding layer is
+MemoryProxy's core memory capabilities — L2/L3 injection, single-agent L1 recall, Skill/Knowledge
+injection, session-context injection — **natively into the DSH process**. No MemoryProxy forwarding layer is
 involved and credentials never leave the process.
 
-> **Version 0.6.1** · read the [CHANGELOG](CHANGELOG.md) · docs: [DSH 0.1.7-rc.1 compatibility audit & migration](docs/dsh-0.1.7-migration.md) ·
+> **Version 0.9.0** · read the [CHANGELOG](CHANGELOG.md) · docs: [DSH 0.2.2 adaptation audit & verification](docs/dsh-0.2.2-adaptation.md) · [DSH 0.1.7-rc.1 compatibility audit & migration](docs/dsh-0.1.7-migration.md) ·
 > [prompt-injection design notes (中文)](docs/prompt-design.zh-CN.md) ·
 > [construction blueprint (中文)](docs/prompt-injection-redesign.md)
 
@@ -22,8 +22,15 @@ involved and credentials never leave the process.
 
 | Component | Tested version | Notes |
 | --- | --- | --- |
-| DeepSeek Harness (DSH) | **`0.2.0-rc.2`** | the version installed today (0.5.0's baseline was `0.1.7-rc.1`) |
+| DeepSeek Harness (DSH) | **`0.2.2-rc.1`** | 0.8.1 verified live on it (npm `latest`); `0.2.1-rc.5` also verified live (0.5.0's baseline was `0.1.7-rc.1`) |
 | [TencentDB-Agent-Memory](https://github.com/TencentCloud/TencentDB-Agent-Memory) | **`v2.0.1`** | MemoryCore / MemoryKnowledge HTTP API |
+
+Since 0.8.1 the manifest declares `engines.dsh: ">=0.2.1-rc.5 <0.3.0-0"` and `engines.node: ">=24.9.0"`.
+Before that the manifest had neither `engines.dsh` nor an `@deepseek-ai/dsh*` peerDependency, so DSH's
+compatibility gate had nothing to judge and passed the plugin on every runtime — including ones it had
+never run on. The gate now decides for real: `0.2.1-rc.5` / `0.2.2-rc.1` pass, `0.2.0-rc.2` and
+`0.3.0-rc.1` are rejected. Audit, contract-by-contract evidence and the still-unverified smoke items:
+[docs/dsh-0.2.2-adaptation.md](docs/dsh-0.2.2-adaptation.md).
 
 0.5.0 migrated the plugin from the DSH `0.1.2-rc.1` API to `0.1.7-rc.1`. That upgrade **removed three
 APIs this plugin used** (`settings.register()` on the host, plus the `settingsScope` client service and
@@ -49,7 +56,7 @@ Why the pinning matters:
   the test will *not* fail by itself — the copy must be re-synced by hand, otherwise the plugin can
   silently end up occupying a reserved slot.
 - Recall / write-back call MemoryCore's `/v3/*` HTTP API (`/v3/core/read`, `/v3/scenario/ls`,
-  `/v3/skill/listing`, `/v3/knowledge/list`, `/v3/atomic/search`, `/v3/meta/*`,
+  `/v3/skill/search`, `/v3/knowledge/list`, `/v3/atomic/search`, `/v3/meta/*`,
   `/v3/conversation/add`, `/v3/skill/conversation/add`) and the knowledge service
   (`{service_url}/tools/list`, `{service_url}/tools/call`). A Core version bump can change those
   schemas.
@@ -63,19 +70,24 @@ Everything is injected through **native DSH interfaces**; the request body is ne
 
 | Block | Channel | DSH interface | order | Content |
 | --- | --- | --- | --- | --- |
-| `deployment:persona-prefix` | system section (**owned by DSH**) | text overridden in `system-prompt/assemble` | 0 | **one English pointer**: identity / role / rules live in the `<session_context>` block below (see "Persona injection") |
-| `tdai:session-context` | system section | `systemPrompt.section` | 520 | the `<session_context>` envelope: `[Agent]` (id / name / description) + **`[Role]` (role prompt) + `[Rules]` (rules prompt)** + `[Task]` |
-| `tdai:profile-memory` | system section | same | 521 | plugin overview + L3 profile + L2 scene index + tool guide |
-| `tdai:knowledge-tools` | system section | same | 522 | one-line routing for team knowledge resources (off by default) |
+| `deployment:persona-prefix` | system section (**owned by DSH**) | text overridden in `system-prompt/assemble` | 0 | **one English pointer**: identity / role / rules live in the `<tdai_agent_session_context>` block below (see "Persona injection") |
+| `tdai:preamble` | system section | same | 519 | **opening preamble** (no tag): identity pointer, L0–L3 layering, tag responsibilities, tool note; pruned per capability facet |
+| `tdai:session-context` | system section | `systemPrompt.section` | 520 | the `<tdai_agent_session_context>` envelope: **`[Your Role]` (role prompt) + `[Your Rules]` (rules prompt)** |
+| `tdai:user-l3` | system section | same | 521 | `<tdai_user_L3_core_memory>`: the current user's long-term profile (L3 body) |
+| `tdai:user-l2` | system section | same | 522 | **empty placeholder**: `<tdai_recalled_L2_scene_index>` is injected with each turn's recall message by default; only `l2Ranking=false` renders it here again (raw `/v3/scenario/ls` order) |
+| `tdai:knowledge-tools` | system section | same | 523 | `<tdai_knowledge_tools>`: one-line routing for team knowledge resources (off by default) |
 | `tdai-team-knowledge` | DSH runtime skill | `skills.register` | — | full criteria + resource list + tool inventory, **loaded on demand** |
 | `tdai:state` | runtime context | `systemPrompt.context` | 560 | runtime status snapshot, delivered as a **user-role message**, never in system |
-| `<tdai_recalled_l1_memories>` | pre-step | `agent/pre-step` | — | L1 recall: a **separate** plugin message (`form: 'notice'`) right after this turn's human message; the human message is not modified by a single byte |
+| `<tdai_recall_usage_principles>` | pre-step | `agent/pre-step` (same message as L1) | — | eight "how to read this batch" rules **before** the recall block (**off by default**; constrains reading only, never the task; excluded from the 4,000-char budget; not generated when L1 recall is empty) |
+| `<tdai_recalled_L2_scene_index>` | pre-step | `agent/pre-step` (same message as L1) | — | L2 **relevance recall**: scenes are fetched once (up to a 200-entry defensive cap — `/v3/scenario/ls` does not paginate, and hitting the cap logs a warning) and ranked client-side with BM25; the top K (default 3, configurable in the settings panel) are injected with their **full summaries** (no truncation). The block is capped by `l2BlockBudgetChars` (measured on the rendered block; whole entries are skipped, the #1 hit is always kept); zero-score entries are never used as filler |
+| `<tdai_recalled_L1_memories>` | pre-step | `agent/pre-step` | — | L1 recall: a **separate** plugin message (`form: 'notice'`) right after this turn's human message; the human message is not modified by a single byte; each line carries a `[src=xxxx·n=N]` content-fingerprint marker (**not a source ID**, see below) |
 | `<tdai_recalled_skills>` | pre-step | `agent/pre-step` (same message as L1) | — | cloud-skill **recall on demand**: searched from the last few human messages, injected only on a hit (name + **full description**, never truncated); bodies are fetched with `tdai_skill_view` (before 2026-10 this was a resident `tdai:available-skills` system catalog) |
 
-Data sources: `/v3/core/read` (L3), `/v3/scenario/ls` (L2), `/v3/skill/listing` (skills),
-`/v3/knowledge/list` (knowledge), `/v3/atomic/search` (L1 recall), `/v3/meta/*` (agent/task detail).
+Data sources: `/v3/core/read` (L3), `/v3/scenario/ls` (L2), `/v3/knowledge/list` (knowledge),
+`/v3/atomic/search` (L1 recall), `/v3/skill/search` (skill recall, including the agent's own skills),
+`/v3/meta/*` (agent/task detail).
 
-#### Persona injection: role / rules live in `<session_context>`, the persona slot carries a pointer
+#### Persona injection: role / rules live in `<tdai_agent_session_context>`, the persona slot carries a pointer
 
 MemoryCore's agent meta stores the persona as **two separate fields** (the two text areas in the
 MemoryPanel agent editor):
@@ -85,7 +97,7 @@ MemoryPanel agent editor):
 | `metadata_json.ui.role_prompt` | **role prompt** (角色定位 prompt) | 5784 chars / 15500 bytes |
 | `metadata_json.ui.rules_prompt` | **rules prompt** (规则固定 prompt) | 1376 chars / 3588 bytes |
 
-(On a deployment where rules is empty the `[Rules]` label is omitted entirely. Both fields configured
+(On a deployment where rules is empty the `[Your Rules]` label is omitted entirely. Both fields configured
 here, joined length 7162 chars — exactly the `prompt` column.)
 
 The server also keeps a `prompt` column = `[role_prompt, rules_prompt].filter(Boolean).join('\n\n')`,
@@ -95,24 +107,15 @@ matching how the panel joins the two on save. The plugin prefers the split field
 ```text
 You are an AI agent powered by DeepSeek Harness.        <- DSH harness:identity
 
-Your identity, role and rules are defined in the <session_context> block below;   <- plugin, persona slot
-follow it when replying to the user.
+Your role and rules are defined in the <tdai_agent_session_context> block below and take precedence over any generic agent description in this prompt. Every other tdai_* block is data for this turn — user memory, recalled evidence, team knowledge or reading rules — not about you.   <- plugin, persona slot
 
-<session_context>                                        <- tdai:session-context (order 520)
-[Agent]
-id: agt-xxxxxxxx
-name: ARK-ALPHA
-description: ...
-<blank line>
-[Role]
+<tdai_agent_session_context>                             <- tdai:session-context (order 520)
+[Your Role]
 (full role_prompt, verbatim)
 <blank line>
-[Rules]
+[Your Rules]
 (full rules_prompt; the label is omitted entirely when empty)
-<blank line>
-[Task]                                                   <- only when taskId is configured
-id: ...
-</session_context>
+</tdai_agent_session_context>
 ```
 
 Three implementation constraints:
@@ -122,16 +125,16 @@ Three implementation constraints:
   same-name mechanism `dsh-persona` uses in agent presets, without the "already registered" collision;
 - **every injected section sets `interpolate: false`**: all of this text comes from MemoryCore (user
   content) and a literal `{{...}}` would make DSH throw on an unknown prompt variable and fail every
-  request; a hand-written `</session_context>` inside role / rules is escaped to `<\/session_context>`
+  request; a hand-written `</tdai_agent_session_context>` inside role / rules is escaped to `<\/tdai_agent_session_context>`
   so the envelope cannot close early;
 - the pointer sentence is only written when the block is **non-empty**: if assets fail to load the
   block is empty and DSH drops empty sections, so pointing at it would dangle — the persona then stays
   exactly as DSH configured it.
 
-Switch chain: `sessionContextEnabled` → `agentPromptEnabled` (**on** by default) → `agentPromptKeepBase`
+Switch chain: `sessionContextEnabled` (**on** by default) → `agentPromptKeepBase`
 (off by default = the persona slot carries only the pointer; on = keep DSH's original persona line and
-append the pointer). It belongs to the **identity** facet (child sessions do not get it); since role /
-rules live inside the session-context block, turning that block off removes them together with the pointer.
+append the pointer). It belongs to the **identity** facet (child sessions do not get it); the block
+holds nothing but role / rules, so turning it off removes both together with the pointer.
 
 Delegated **child** sessions keep only the knowledge-bearing parts of this by default (the
 `tdai:knowledge-tools` route, the `tdai-team-knowledge` skill and the tools); identity and memory
@@ -152,6 +155,33 @@ block, never in the middle of our content.
 **Why some blocks are sections and others use context/pre-step.** The criterion is *"do the bytes
 change within one session?"* Anything that changes (L1 recall) must never enter `system`: system is a
 prefix, and one change invalidates the whole upstream prefix cache. See §5.3 of the design doc.
+
+#### Recall markers and the principles block (off by default)
+
+A `<tdai_recalled_L1_memories>` line now looks like `1. [rule] [score=0.949] [src=9f3a·n=2] body` (no bracket group when the hit carries no score), and the
+block header carries one extra stats line.
+
+- **`src=` is a content fingerprint, not a source ID.** It is the first few hex digits of the sha256 of the
+  normalised body (NFKC → zero-width chars stripped → whitespace collapsed); `n=` is how many items in this
+  block share that fingerprint. A shared fingerprint means the **text** is identical — it does *not* mean the
+  same session, the same source, or "confirmed N times". Items from `/v3/atomic/search` carry **no**
+  `session_id`-style field at all (measured 2026-12-06 on this deployment: 5 × `limit=20` = 100 items, one
+  single field shape), so de-duplicating *by source* is impossible here and degrades to grouping by content.
+- **Same group ≠ same source.** The header says "N groups with identical content (M items)", never "N
+  independent sources". The 8-hex candidate key is only 32 bit and does collide; real grouping uses the full
+  sha256, and in-block `src=` labels grow (4→8→16→32 chars) until they are unique.
+- **Measured cost** (2026-12-06, 8 queries × `limit=20`, 4,000-char budget): 112 items → 106 items (6 fewer);
+  fixed overhead per single-item block is +77 chars (15 inline + 62 for the header stats line). A 20-query
+  superset measured 272 → 254.
+- **`<tdai_recall_usage_principles>` (the eight rules) is off by default.** When enabled it is inserted
+  *before* the recall block, constrains only how the block is read, does not change the task, and does
+  **not** consume the 4,000-char budget (the budget only measures the recall block, so both A/B arms have
+  byte-identical memory content). Injection order: **principles → recall → skills**; with no L1 recall no
+  principles block is generated either.
+- It is a **soft constraint**: putting text in a prompt does not prove behaviour is constrained. The A/B
+  evaluation of this switch **has not produced real output yet**
+  ([docs/recall-migration-eval.md](docs/recall-migration-eval.md)), so it stays off and no effect is claimed.
+- **Rollback switch**: `recallPrinciplesEnabled=false` (the principles block). Its default is already "off".
 
 #### Cloud skills: recall on demand, no resident catalogue
 
@@ -297,8 +327,8 @@ The read side is therefore split into four facets (`lib/subagent.mjs`). A child 
 
 | Facet | Child default | What it covers |
 | --- | --- | --- |
-| `identity` | off | `tdai:session-context` (`[Agent]` identity plus **`[Role]` / `[Rules]`**) and the English pointer in the persona slot |
-| `memory` | off | `tdai:profile-memory` (L3 profile + L2 index), L1 recall, `tdai:state` snapshot |
+| `identity` | off | `tdai:session-context` (**`[Your Role]` / `[Your Rules]`**) and the English pointer in the persona slot |
+| `memory` | off | `tdai:user-l3` / `tdai:user-l2` (L3 profile + L2 index), L1 recall, `tdai:state` snapshot |
 | `skills` | off | cloud-skill **recall on demand** (per-turn `<tdai_recalled_skills>`) |
 | `knowledge` | **on** | knowledge assets, the `tdai:knowledge-tools` route, the `tdai-team-knowledge` skill and the knowledge tools |
 
@@ -395,8 +425,7 @@ read master enabled ──┬─ L1 auto recall recallEnabled (cap recallLimit, 
                       │                  + score floor skillRecallMinScore default 4)
                       ├─ System prompt injection injectionEnabled
                       │    ├─ session context  sessionContextEnabled
-                      │    │    └─ Agent role / rules prompt agentPromptEnabled
-                      │    │         └─ keep the original persona line  agentPromptKeepBase
+                      │    │    └─ keep the original persona line  agentPromptKeepBase
                       │    ├─ long-term memory profileMemoryEnabled
                       │    └─ knowledge base  knowledgeEnabled
                       └─ read-only tools (no separate switch)
@@ -448,8 +477,7 @@ export TDAI_MEMORY_USER_ID=usr-xxx
 export TDAI_MEMORY_API_KEY=...              # serviceToken (Bearer; env only, never in the panel)
 
 # ── recommended ──
-export TDAI_MEMORY_USER_KEY=sk-mem-xxx      # meta surface (agent/task detail, borrowed assets); without it those degrade
-export TDAI_MEMORY_TASK_ID=task-xxx         # optional: session_context [Task] block + write-back attribution
+export TDAI_MEMORY_USER_KEY=sk-mem-xxx      # meta surface (agent detail, knowledge resources); without it those degrade
 
 # ── switches ──
 export TDAI_MEMORY_ENABLED=true             # read master: recall + injection + tools
@@ -458,7 +486,7 @@ export TDAI_MEMORY_TASK_WRITE_ENABLED=false # todo capture into tasks (write sid
 export TDAI_MEMORY_RECALL_ENABLED=true      # L1 auto recall
 export TDAI_MEMORY_INJECTION_ENABLED=true   # system prompt injection master (only the sections below)
 export TDAI_MEMORY_SESSION_CONTEXT_ENABLED=true
-export TDAI_MEMORY_AGENT_PROMPT_ENABLED=true         # role/rules -> [Role]/[Rules] in session_context + persona pointer
+export TDAI_MEMORY_AGENT_PROMPT_ENABLED=true         # role/rules -> [Your Role]/[Your Rules] in <tdai_agent_session_context> + persona pointer
 export TDAI_MEMORY_AGENT_PROMPT_KEEP_BASE=false     # true = keep the DSH persona line in the persona slot, then append the pointer
 export TDAI_MEMORY_PROFILE_MEMORY_ENABLED=true
 export TDAI_MEMORY_SKILLS_ENABLED=true      # cloud-skill recall on demand (per-turn <tdai_recalled_skills>)
@@ -491,9 +519,13 @@ export TDAI_MEMORY_WORKSPACE_AGENTS='[{"workspace":"/repo/a","teamId":"team-a","
 # ── tuning ──
 export TDAI_MEMORY_ENDPOINT=http://127.0.0.1:8420
 export TDAI_MEMORY_RECALL_LIMIT=5           # merged top-K for L1 (1–20; also in the panel)
+export TDAI_MEMORY_RECALL_PRINCIPLES_ENABLED=false  # the eight-rule principles block (off by default; excluded from the 4,000-char budget)
 export TDAI_MEMORY_SKILL_RECALL_LIMIT=3      # max skill hits injected per turn (1–10; also in the panel)
 export TDAI_MEMORY_SKILL_RECALL_MIN_SCORE=4  # score floor, below it nothing is injected; 0 disables it (also in the panel)
-export TDAI_MEMORY_L2_LIMIT=3               # number of L2 scene index entries
+export TDAI_MEMORY_L2_LIMIT=3               # L2 entries injected per turn (1–20; also in the panel)
+export TDAI_MEMORY_L2_RANKING=true          # L2 relevance recall master switch; false = system section + raw ls order
+export TDAI_MEMORY_L2_BLOCK_BUDGET_CHARS=6000  # block-wide char budget, 0 = unlimited; whole entries are skipped
+# TDAI_MEMORY_L2_MIN_RATIO=0.1              # relative cut: hits below top score × ratio are dropped, 0 = off
 export TDAI_MEMORY_TIMEOUT_MS=5000          # per-HTTP-request timeout
 export TDAI_MEMORY_KNOWLEDGE_ENDPOINT=http://127.0.0.1:8424  # rewrite the origin of knowledge service_url
 
@@ -528,7 +560,7 @@ an invalid URL falls back to the original address.
   are proxy infrastructure, not a plugin's job
 - **No auth/verify**: the data surface takes an explicit identity, the meta surface uses
   `x-tdai-user-key`; with static identities verify is unnecessary
-- **No ACL filtering**: borrowed assets come from the agent's own bindings; the single-user scenario
+- **No ACL filtering**: meta assets come from the agent's own bindings; the single-user scenario
   does not do acl/check (proxy's fail-closed design targets multi-user gateways)
 - **Native tool registration**: replaces the skill-bridge/memory-bridge curl approach, so the
   serviceToken never enters the prompt

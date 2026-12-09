@@ -187,7 +187,8 @@ const extraWiki = {
   assert.ok(body.includes('payments 索引') && body.includes('acme/payments'), '正文应含 code-graph 资源及其 match')
   assert.ok(body.includes('团队 wiki') && body.includes('架构决策与踩坑记录'), '正文应含 wiki 资源及其 about')
   assert.ok(body.includes('tdai_knowledge_call'), '正文应指向原生工具，而不是让模型敲 curl')
-  assert.ok(!body.includes('<knowledge_tools>'), '正文不应再带 <knowledge_tools> 外层标签（那是 section 的形态）')
+  assert.ok(!body.includes('<tdai_knowledge_tools>') && !body.includes('<knowledge_tools>'),
+    '正文不应带 <tdai_knowledge_tools> 外层标签（那是 section 的形态，正文是 skill）')
 
   // 调用方式已改由原生工具承担：正文里不该再出现 curl 与租户请求头
   assert.ok(!body.includes('curl -sSk'), '不应再教模型敲 curl（原生工具已处理端点与请求头）')
@@ -262,7 +263,7 @@ const extraWiki = {
   assert.equal(registry.attempts.length, 0)
   // 注入本身不受影响
   const knowledgeSection = result.sections.find((s) => s.name === 'tdai:knowledge-tools')
-  assert.ok(knowledgeSection.text.includes('<knowledge_tools>'), 'skills 服务缺失时，路由块仍应注入')
+  assert.ok(knowledgeSection.text.includes('<tdai_knowledge_tools>'), 'skills 服务缺失时，路由块仍应注入')
 }
 
 // ── 5b) 假宿主必须保持 cordis 语义（否则 5/6 两个用例会退化成"假通过"）────────

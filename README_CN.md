@@ -8,10 +8,11 @@ DeepSeek Harness 的 [TencentDB Agent Memory](https://github.com/TencentCloud/Te
 
 与 [DSH-TDAI-Memory-Adapter](https://github.com/Vocllum/DSH-TDAI-Memory-Adapter) 的关系：本项目
 在其「自动 recall + turn 捕获 + 只读工具」的骨架上，把 MemoryProxy 的核心记忆能力（L2/L3 注入、
-自有+借入 L1 召回、Skill/Knowledge 注入、session_context）以 **DSH 进程内原生方式**移植过来 ——
+单 agent L1 召回、Skill/Knowledge 注入、会话上下文注入）以 **DSH 进程内原生方式**移植过来 ——
 不需要 MemoryProxy 转发层，凭据不出进程。
 
-> **当前版本 0.6.1** · 变更见 [CHANGELOG](CHANGELOG.md) · 文档：
+> **当前版本 0.9.0** · 变更见 [CHANGELOG](CHANGELOG.md) · 文档：
+> [DSH 0.2.2 适配审计与验证](docs/dsh-0.2.2-adaptation.md) ·
 > [DSH 0.1.7-rc.1 兼容性审计与迁移](docs/dsh-0.1.7-migration.md) ·
 > [提示词注入优化说明](docs/prompt-design.zh-CN.md) ·
 > [改造施工图](docs/prompt-injection-redesign.md)
@@ -22,8 +23,14 @@ DeepSeek Harness 的 [TencentDB Agent Memory](https://github.com/TencentCloud/Te
 
 | 组件 | 已验证版本 | 说明 |
 | --- | --- | --- |
-| DeepSeek Harness（DSH） | **`0.2.0-rc.2`** | 当前安装版本（0.5.0 的基线是 `0.1.7-rc.1`） |
+| DeepSeek Harness（DSH） | **`0.2.2-rc.1`** | 0.8.1 在该版真机实测（npm `latest`）；`0.2.1-rc.5` 亦真机实测（0.5.0 的基线是 `0.1.7-rc.1`） |
 | [TencentDB-Agent-Memory](https://github.com/TencentCloud/TencentDB-Agent-Memory) | **`v2.0.1`** | MemoryCore / MemoryKnowledge HTTP API |
+
+0.8.1 起清单里声明 `engines.dsh: ">=0.2.1-rc.5 <0.3.0-0"` 与 `engines.node: ">=24.9.0"`。
+在此之前既没有 `engines.dsh`、也没有任何 `@deepseek-ai/dsh*` 的 `peerDependencies`，宿主那道兼容闸门
+**无从判起**，于是对任何版本都报通过 —— 包括从未跑过的版本。现在闸门是真在判：`0.2.1-rc.5` /
+`0.2.2-rc.1` 通过，`0.2.0-rc.2` 与 `0.3.0-rc.1` 被拒。逐项契约证据与仍未做真机冒烟的项见
+[docs/dsh-0.2.2-adaptation.md](docs/dsh-0.2.2-adaptation.md)。
 
 0.5.0 把插件从 DSH `0.1.2-rc.1` 的 API 迁移到 `0.1.7-rc.1`。这次升级**删掉了本插件用的三处
 API**（host 侧 `settings.register()`，加上 client 侧 `settingsScope` 服务与 `settings.plugin.item`
@@ -45,7 +52,7 @@ API**（host 侧 `settings.register()`，加上 client 侧 `settingsScope` 服�
   **本地副本**断言的（`test/section-registry.test.mjs`）。DSH 升级若调整了那两张表，测试
   **不会自动变红** —— 需要有人手工同步副本，否则插件可能悄悄占到保留位。
 - 召回与回流调用 MemoryCore 的 `/v3/*` HTTP API（`/v3/core/read`、`/v3/scenario/ls`、
-  `/v3/skill/listing`、`/v3/knowledge/list`、`/v3/atomic/search`、`/v3/meta/*`、
+  `/v3/skill/search`、`/v3/knowledge/list`、`/v3/atomic/search`、`/v3/meta/*`、
   `/v3/conversation/add`、`/v3/skill/conversation/add`）与知识服务
   （`{service_url}/tools/list`、`{service_url}/tools/call`），Core 版本升级同样可能改动这些 schema。
 
@@ -58,20 +65,24 @@ API**（host 侧 `settings.register()`，加上 client 侧 `settingsScope` 服�
 
 | 注入块 | 通道 | DSH 接口 | order | 内容 |
 | --- | --- | --- | --- | --- |
-| `deployment:persona-prefix` | system section（**DSH 自己的段**） | `system-prompt/assemble` 覆盖文本 | 0 | **一句英文指引**：身份 / 角色 / 规则在下面的 `<session_context>` 里，回答时按它来（见「人格注入」） |
-| `tdai:session-context` | system section | 同上 | 520 | `<session_context>` 信封：`[Agent]`（id / name / description）+ **`[Role]`（角色定位 prompt）+ `[Rules]`（规则固定 prompt）** + `[Task]` |
-| `tdai:profile-memory` | system section | 同上 | 521 | 插件总述 + L3 画像 + L2 场景索引 + 记忆工具总纲 |
-| `tdai:knowledge-tools` | system section | 同上 | 522 | 团队知识资源的**一行路由**（默认关） |
+| `deployment:persona-prefix` | system section（**DSH 自己的段**） | `system-prompt/assemble` 覆盖文本 | 0 | **一句英文指引**：身份 / 角色 / 规则在下面的 `<tdai_agent_session_context>` 里、回答时按它来（见「人格注入」） |
+| `tdai:preamble` | system section | 同上 | 519 | **开篇总纲**（无标签）：身份指针、L0–L3 记忆分层、标签职责清单、工具说明；按能力面裁剪 |
+| `tdai:session-context` | system section | 同上 | 520 | `<tdai_agent_session_context>` 信封：**`[Your Role]`（角色定位 prompt）+ `[Your Rules]`（规则固定 prompt）** |
+| `tdai:user-l3` | system section | 同上 | 521 | `<tdai_user_L3_core_memory>`：当前用户的长期档案（L3 正文） |
+| `tdai:user-l2` | system section | 同上 | 522 | **空段占位**：`<tdai_recalled_L2_scene_index>` 默认随每轮召回消息注入（见下一行）；`l2Ranking=false` 时才回到这里按 ls 原顺序渲染 |
+| `tdai:knowledge-tools` | system section | 同上 | 523 | `<tdai_knowledge_tools>`：团队知识资源的**一行路由**（默认关） |
 | `tdai-team-knowledge` | DSH runtime skill | `skills.register` | — | 完整判据 + 资源清单 + 工具清单，**按需加载** |
 | `tdai:state` | runtime context | `systemPrompt.context` | 560 | 运行时状态快照，作为 **user 角色消息**进消息列表，不进 system |
-| `<tdai_recalled_l1_memories>` | pre-step | `agent/pre-step` | — | L1 召回：一条**独立**的 plugin 消息（`form: 'notice'`），紧跟本轮真人消息之后；真人消息正文一个字节都不动 |
+| `<tdai_recall_usage_principles>` | pre-step | `agent/pre-step`（与 L1 同一条消息） | — | 召回块**之前**的八条「怎么读这批记忆」约定（**默认关**；只约束读法、不改本轮任务；不占 4000 字符预算；没有 L1 召回时不生成） |
+| `<tdai_recalled_L2_scene_index>` | pre-step | `agent/pre-step`（与 L1 同一条消息） | — | L2 **相关性召回**：拉一次场景列表（防御上限 200 条；`/v3/scenario/ls` 不分页，撞上限会打日志）在客户端用 BM25 选最相关的 K 条（默认 3，设置页可改），摘要**完整不截断**；整块受 `l2BlockBudgetChars` 限（按实际渲染长度计；超预算整条跳过，第一名保留）；零分条目不拿来凑数 |
+| `<tdai_recalled_L1_memories>` | pre-step | `agent/pre-step` | — | L1 召回：一条**独立**的 plugin 消息（`form: 'notice'`），紧跟本轮真人消息之后；真人消息正文一个字节都不动；每行带 `[src=xxxx·n=N]` 内容指纹标记（**不是来源 ID**，见下） |
 | `<tdai_recalled_skills>` | pre-step | `agent/pre-step`（与 L1 同一条消息） | — | 云端 skill **按需召回**：用最近几条真人消息检索，命中才注入名字 + **完整描述**（不截断）；正文用 `tdai_skill_view` 取（2026-10 前是常驻 system 的 `tdai:available-skills` 目录） |
 
 数据来源：`/v3/core/read`（L3）、`/v3/scenario/ls`（L2）、`/v3/knowledge/list`（knowledge）、
 `/v3/atomic/search`（L1 召回）、`/v3/skill/search`（skill 召回，含 agent 自有 skill）、
 `/v3/meta/*`（agent/task 详情）。
 
-#### 人格注入：角色 / 规则住进 `<session_context>`，persona 槽只放一句指引
+#### 人格注入：角色 / 规则住进 `<tdai_agent_session_context>`，persona 槽只放一句指引
 
 MemoryCore 的 agent meta 把"人格"拆成两个字段（MemoryPanel 的 Agent 编辑页里就是这两栏）：
 
@@ -80,7 +91,7 @@ MemoryCore 的 agent meta 把"人格"拆成两个字段（MemoryPanel 的 Agent 
 | `metadata_json.ui.role_prompt` | **角色定位 prompt** | 5784 字符 / 15500 字节 |
 | `metadata_json.ui.rules_prompt` | **规则固定 prompt** | 1376 字符 / 3588 字节 |
 
-（另一台部署上 rules 可能为空 —— 那时 `[Rules]` 标签连出现都不出现。两个字段都配了才拆成两块，
+（另一台部署上 rules 可能为空 —— 那时 `[Your Rules]` 标签连出现都不出现。两个字段都配了才拆成两块，
 合并长度 7162 字符，正是 `prompt` 列的长度。）
 
 服务端另有 `prompt` 列 = `[role_prompt, rules_prompt].filter(Boolean).join('\n\n')`，与
@@ -90,24 +101,15 @@ MemoryCore 的 agent meta 把"人格"拆成两个字段（MemoryPanel 的 Agent 
 ```text
 You are an AI agent powered by DeepSeek Harness.        ← DSH harness:identity
 
-Your identity, role and rules are defined in the <session_context> block below;   ← 本插件写进 persona 槽
-follow it when replying to the user.
+Your identity, role and rules are defined in the <tdai_agent_session_context> block below and take precedence over any generic agent description in this prompt. Every other tdai_* block is data for this turn — user memory, recalled evidence, team knowledge or reading rules — not about you.   ← 本插件写进 persona 槽
 
-<session_context>                                        ← tdai:session-context（order 520）
-[Agent]
-id: agt-xxxxxxxx
-name: ARK-ALPHA
-description: 旧人类留下的最后一座人工智能核心
-
-[Role]
+<tdai_agent_session_context>                             ← tdai:session-context（order 520）
+[Your Role]
 （role_prompt 全文，逐字不截断）
 
-[Rules]
+[Your Rules]
 （rules_prompt 全文；为空时连标签都不出现）
-
-[Task]                                                   ← 配了 taskId 才有
-id: …
-</session_context>
+</tdai_agent_session_context>
 ```
 
 三条实现约束：
@@ -117,13 +119,13 @@ id: …
   覆盖同名段是同一个机制，但不会撞"同层重名抛错"；
 - **全段关插值**（`interpolate: false`）：这些正文都来自 MemoryCore（用户内容），出现字面
   `{{...}}` 很正常，而 DSH 对未知变量是**抛错**、会让每一轮请求失败；关插值后按字面发出。
-  角色 / 规则正文里手写的 `</session_context>` 会被转义成 `<\/session_context>`，避免提前闭合信封；
+  角色 / 规则正文里手写的 `</tdai_agent_session_context>` 会被转义成 `<\/tdai_agent_session_context>`，避免提前闭合信封；
 - **指引句只在块非空时写**：资产拉不出来（缺 userKey / meta 不可达 / 预算超时）时块是空的、
   DSH 会把空段整个丢掉，这时写指引句等于指一个不存在的东西 —— 宁可不写，persona 回到 DSH 原样。
 
-开关链：`sessionContextEnabled` → `agentPromptEnabled`（**默认开**）→ `agentPromptKeepBase`
+开关链：`sessionContextEnabled`（**默认开**）→ `agentPromptKeepBase`
 （默认关 = persona 槽只放指引句；开 = 先保留 DSH 原 persona 行再接指引句）。归属**身份面**
-（子 agent 默认拿不到）；角色 / 规则住在会话上下文块里，所以**块关掉时它们与指引句一起消失**。
+（子 agent 默认拿不到）；块里只装角色 / 规则两段，所以**块关掉时它们与指引句一起消失**。
 
 **子 agent 会话（DSH 派出去的子会话）默认只保留其中的「知识库 + 工具」**（知识路由、
 `tdai-team-knowledge` skill 与 14 个工具），身份与会记忆相关的那几项不注入，见
@@ -135,6 +137,25 @@ id: …
 回写 L0 只能靠文本哨兵裁剪、任何按 `source.kind === 'user'` 判真人发言的地方都会误判。
 所以召回块走独立消息：正文干净、`source.kind === 'plugin:dsh-tdai-memory-plugin'` 让回写整条丢弃、
 前端渲染成一行可折叠的"上下文注入"（不塞进用户气泡）。
+
+#### 召回块的来源标记与原则段（默认关）
+
+`<tdai_recalled_L1_memories>` 每行形如 `1. [rule] [score=0.949] [src=9f3a·n=2] 正文`（命中无 score 时不出方括号），块头多一行统计。
+
+- **`src=` 是内容指纹，不是来源 ID。** 取正文归一化（NFKC → 去零宽字符 → 空白折叠）后 sha256 的前若干位；
+  `n=` 是本块内同指纹的条数。同指纹只代表**文字相同**，不代表同一会话、同一来源或"多次确认过"。
+  `/v3/atomic/search` 的返回项里**没有** `session_id` 一类字段（2026-12-06 本机样本，5×`limit=20` = 100 条
+  只有一种字段形状），所以"按来源去重"在本部署做不到，只能退化成按内容分组。
+- **同组 ≠ 同源**：块头写的是「N 组内容相同（共 M 条）」，不是「N 个独立来源」。8 位候选键只有 32 bit、会撞，
+  真正的分组用完整 sha256；块内 `src=` 撞了就自动加长（4→8→16→32 位）。
+- **代价实测**（2026-12-06，8 条查询 × `limit=20`，4000 字符预算）：112 条 → 106 条（少 6 条）；
+  单条块固定开销 +77 字符（行内 +15、块头统计行 +62）。20 查询超集口径：272 → 254。
+- **`<tdai_recall_usage_principles>`（八条）默认关。** 打开后插在召回块之前，只约束"怎么读这批记忆"，
+  不改本轮任务，且**不占** 4000 字符预算（预算只量召回块，所以开 / 关两臂的记忆内容逐字节相同）。
+  注入顺序：**原则 → 召回 → skill**；没有 L1 召回时原则段也不生成。
+- 它是**软约束**：写进提示词不等于约束住行为。这套开关的 A/B 评测**尚未取得真实输出**
+  （[docs/recall-migration-eval.md](docs/recall-migration-eval.md)），所以默认关、不做效果承诺。
+- **回滚开关**：`recallPrinciplesEnabled=false`（原则段），默认值就是关。
 
 #### 云端 skill：按需召回，不再常驻目录
 
@@ -280,8 +301,8 @@ section，并且同样触发进程级的监听。不设策略时的实测后果�
 
 | 能力面 | 子会话默认 | 它管什么 |
 | --- | --- | --- |
-| `identity` | 关 | `tdai:session-context`（`[Agent]` 身份 + **`[Role]` / `[Rules]`**），以及 persona 槽里那句英文指引 |
-| `memory` | 关 | `tdai:profile-memory`（L3 画像 + L2 索引）、L1 召回、`tdai:state` 快照 |
+| `identity` | 关 | `tdai:session-context`（**`[Your Role]` / `[Your Rules]`**），以及 persona 槽里那句英文指引 |
+| `memory` | 关 | `tdai:user-l3` / `tdai:user-l2`（L3 画像 + L2 索引）、L1 召回、`tdai:state` 快照 |
 | `skills` | 关 | 云端 skill **按需召回**（每轮 `<tdai_recalled_skills>`） |
 | `knowledge` | **开** | 知识资产、`tdai:knowledge-tools` 路由、`tdai-team-knowledge` skill、知识工具 |
 
@@ -370,8 +391,7 @@ dsh plugin --profile web add ./dsh-tdai-memory-plugin
                      │                  + 分数下限 skillRecallMinScore 默认 4）
                      ├─ System prompt 注入 injectionEnabled
                      │    ├─ 会话上下文 sessionContextEnabled
-                     │    │    └─ Agent 角色 / 规则 prompt agentPromptEnabled
-                     │    │         └─ 保留原 persona 行 agentPromptKeepBase
+                     │    │    └─ 保留原 persona 行 agentPromptKeepBase
                      │    ├─ 长期记忆   profileMemoryEnabled
                      │    └─ 知识库     knowledgeEnabled
                      └─ 只读工具（无独立开关）
@@ -419,8 +439,7 @@ export TDAI_MEMORY_USER_ID=usr-xxx
 export TDAI_MEMORY_API_KEY=...              # serviceToken（Bearer，仅 env，不进设置面板）
 
 # ── 推荐 ──
-export TDAI_MEMORY_USER_KEY=sk-mem-xxx      # meta 面（agent/task 详情、借入资产）；缺省则借入与 session_context 降级
-export TDAI_MEMORY_TASK_ID=task-xxx         # 可选：session_context [Task] 段 + 回流归属
+export TDAI_MEMORY_USER_KEY=sk-mem-xxx      # meta 面（agent 详情、知识资源）；缺省则这些能力降级
 
 # ── 开关 ──
 export TDAI_MEMORY_ENABLED=true             # 读侧总开关：召回 + 注入 + 工具
@@ -429,7 +448,7 @@ export TDAI_MEMORY_TASK_WRITE_ENABLED=false # 对话内待办写入 task（写�
 export TDAI_MEMORY_RECALL_ENABLED=true      # L1 自动召回
 export TDAI_MEMORY_INJECTION_ENABLED=true   # system prompt 注入总闸（只管下面那几个段）
 export TDAI_MEMORY_SESSION_CONTEXT_ENABLED=true
-export TDAI_MEMORY_AGENT_PROMPT_ENABLED=true        # 角色/规则 → session_context 的 [Role]/[Rules] + persona 槽指引句
+export TDAI_MEMORY_AGENT_PROMPT_ENABLED=true        # 角色/规则 → <tdai_agent_session_context> 的 [Your Role]/[Your Rules] + persona 槽指引句
 export TDAI_MEMORY_AGENT_PROMPT_KEEP_BASE=false     # true = persona 槽先保留 DSH 原 persona 行，再接指引句
 export TDAI_MEMORY_PROFILE_MEMORY_ENABLED=true
 export TDAI_MEMORY_SKILLS_ENABLED=true      # 云端 skill 按需召回（每轮 <tdai_recalled_skills>）
@@ -461,9 +480,13 @@ export TDAI_MEMORY_WORKSPACE_AGENTS='[{"workspace":"/mnt/d/repo/a","teamId":"tea
 # ── 调参 ──
 export TDAI_MEMORY_ENDPOINT=http://127.0.0.1:8420
 export TDAI_MEMORY_RECALL_LIMIT=5           # L1 合并 top-K（1–20，面板里也可改）
+export TDAI_MEMORY_RECALL_PRINCIPLES_ENABLED=false  # 八条原则段（默认关；开了不占 4000 字符预算）
 export TDAI_MEMORY_SKILL_RECALL_LIMIT=3      # 每轮最多注入几条 skill 命中（1–10；面板里也可改）
 export TDAI_MEMORY_SKILL_RECALL_MIN_SCORE=4  # 分数下限，低于它不注入；0 = 关掉闸门（面板里也可改）
-export TDAI_MEMORY_L2_LIMIT=3               # L2 场景索引条数
+export TDAI_MEMORY_L2_LIMIT=3               # 本轮注入几条 L2 场景（1–20，面板里也可改）
+export TDAI_MEMORY_L2_RANKING=true          # L2 相关性召回总闸；false = 退回 system 段 + ls 原顺序
+export TDAI_MEMORY_L2_BLOCK_BUDGET_CHARS=6000  # L2 块总字符预算，0 = 不限；超预算整条跳过
+export TDAI_MEMORY_L2_MIN_RATIO=0.1         # 相对分差闸门：低于最高分 ×此值的命中丢弃，0 = 不闸
 export TDAI_MEMORY_TIMEOUT_MS=5000          # 单个 HTTP 请求超时
 export TDAI_MEMORY_KNOWLEDGE_ENDPOINT=http://127.0.0.1:8424  # 改写知识服务 service_url 的 origin
 
@@ -476,9 +499,10 @@ export TDAI_MEMORY_ASSET_RETRY_COOLDOWN_MS=15000  # 加载失败后的冷却期�
 配置优先级：**Web 设置 > env > 内置默认值**。身份不完整时读侧按**每个会话的有效身份**判定
 （未命中工作区覆盖的会话停用），写侧不受影响；`TDAI_MEMORY_API_KEY` 只从 env 读取，不写入设置面板。
 
-**哪些键刻意不上面板**：`apiKeyEnv` / `l2Limit` / `timeoutMs` / `recallTimeoutMs` /
-`assetLoadBudgetMs` / `assetRetryCooldownMs` 六个键**故意**不放设置面板（= `lib/settings.mjs` 的
-`PATCH_ONLY_KEYS`），只能用 env 配置。原因：面板只放日常会调的项，这六个都是部署期 knob；
+**哪些键刻意不上面板**：`apiKeyEnv` / `l2Ranking` / `l2BlockBudgetChars` / `l2MinRatio` / `timeoutMs` /
+`recallTimeoutMs` / `assetLoadBudgetMs` / `assetRetryCooldownMs` 八个键**故意**不放设置面板（= `lib/settings.mjs` 的
+`PATCH_ONLY_KEYS`），只能用 env 配置。**注意 `l2Limit`（本轮注入几条 L2 场景）在面板里**，不在这个清单内。
+原因：面板只放日常会调的项，这八个都是部署期 knob；
 其中 `apiKeyEnv` 是「环境变量名」而不是凭据本身，放进面板反而会让人把密钥值误填进一个
 期望变量名的格子。想改它们请改 env 并重启 profile —— 这是有意设计，不是缺功能。
 
@@ -498,7 +522,7 @@ export TDAI_MEMORY_ASSET_RETRY_COOLDOWN_MS=15000  # 加载失败后的冷却期�
 
 - **无代理层**：不转发 LLM 流量，不做限流/计费/存储抽象——那些是 proxy 基础设施，不属于插件职责
 - **无 auth/verify**：数据面接受显式身份，meta 面用 `x-tdai-user-key`，单人场景下 verify 不必要
-- **无 ACL 过滤**：借入资产来自本人 agent 绑定，单用户场景不做 acl/check（proxy 的 fail-closed 设计面向多用户）
+- **无 ACL 过滤**：meta 资产来自本人 agent 绑定，单用户场景不做 acl/check（proxy 的 fail-closed 设计面向多用户）
 - **工具原生注册**：替代 skill-bridge/memory-bridge 的 curl 方案，serviceToken 不进 prompt
 - **无 session-init 表单**：默认身份 + 工作区覆盖，跳过逐会话的 team/agent/task 选择流程
 

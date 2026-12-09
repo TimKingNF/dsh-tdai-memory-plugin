@@ -219,4 +219,49 @@ const ctxCfg = (over = {}) => ({ ...baseCfg, sessionContextEnabled: true, ...ove
   assert.equal(state.calls, 2, '不应因旧失败重新打网关')
 }
 
-console.log('assets budget tests passed: 总预算封顶 / 失败冷却 / refresh 破冷却 / 并发幂等 / dispose 清理 / 知识地址改写 / 身份切换重载 / 晚到失败不踢新资产')
+// 11) 单一 tdai agent：资产里**没有** ctxs，profiles 只有一段且不带 ctx（§4.9）
+//
+// 改造前：`asset.ctxs` 列出自有 + 借入 ≤2 个身份，`profiles[i].ctx` 标归属。
+// 改造后：身份只有一条链（identityForWorkspace），画像只拉这一个 agent。
+{
+  const state = { readL3: 0, listL2: 0 }
+  const client = {
+    metaGetAgent: async (id) => ({ agent_id: id, name: id, description: '', prompt: '' }),
+    metaGetTask: async () => null,
+    metaAgentFixedAssets: async () => null, // 即使宿主有"固定资产"接口，也不该再被借入解析用到
+    skillListing: async () => null,
+    knowledgeList: async () => [],
+    async readL3(ctx) {
+      state.readL3 += 1
+      state.lastCtx = ctx
+      return { content: '# 画像\n\n- 用户偏好：先读文档。' }
+    },
+    async listL2(ctx, limit) {
+      state.listL2 += 1
+      return [{ path: 'scenes/a.md', summary: '场景 A' }].slice(0, limit)
+    },
+  }
+  const cfg = ctxCfg({ profileMemoryEnabled: true, l2Limit: 3 })
+  const assets = new SessionAssets(client, cfg)
+  const asset = await assets.ensure('s1', null, cfg)
+
+  assert.deepEqual(
+    Object.keys(asset).sort(),
+    ['agentDetail', 'identity', 'knowledge', 'loadedAt', 'profiles'].sort(),
+    '资产结构应为 { identity, agentDetail, profiles, knowledge, loadedAt } —— 不再有 ctxs / taskDetail',
+  )
+  assert.equal(asset.ctxs, undefined, '不得再有 ctxs（借入身份列表已下线）')
+  assert.equal(asset.profiles.length, 1, '单一 tdai agent：画像只有一段')
+  assert.equal(asset.profiles[0].ctx, undefined, 'profiles 元素不再带 ctx（无归属可标）')
+  assert.equal(asset.profiles[0].l3.content.includes('先读文档'), true, 'L3 正文照常加载')
+  assert.deepEqual(asset.profiles[0].l2Entries, [{ path: 'scenes/a.md', summary: '场景 A' }], 'L2 索引照常加载')
+  assert.equal(state.readL3, 1, '只按一个身份读 L3（不再并发多 ctx）')
+  assert.equal(state.listL2, 1, '只按一个身份读 L2')
+  assert.deepEqual(
+    { teamId: state.lastCtx.teamId, userId: state.lastCtx.userId, agentId: state.lastCtx.agentId },
+    { teamId: 't', userId: 'u', agentId: 'a' },
+    '画像身份来自会话有效 cfg',
+  )
+}
+
+console.log('assets budget tests passed: 总预算封顶 / 失败冷却 / refresh 破冷却 / 并发幂等 / dispose 清理 / 知识地址改写 / 身份切换重载 / 晚到失败不踢新资产 / 单身份无 ctxs')

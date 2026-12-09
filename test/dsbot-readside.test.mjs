@@ -4,16 +4,16 @@
  * 为什么单独一组：读侧策略的计算点从 `subagentReadPolicy()` 换成了
  * `DsbotIndex.sessionPolicy()`（lib/dsbot.mjs），返回的是它的**超集**。这条链路上
  * 任何一处漏改都不会报错，只会静默地：
- *   1. **Bot 会话白背身份与画像**：实测多注入 7,339 字符 `<session_context>` +
- *      3,158 字符 `<tdai_profile_memory>`，而且 Bot 之间的讨论会被抽成"关于人"的证据；
+ *   1. **Bot 会话白背身份与画像**：实测多注入数千字符的 `<tdai_agent_session_context>` +
+ *      L3/L2 画像块，而且 Bot 之间的讨论会被抽成"关于人"的证据；
  *   2. **普通会话被误伤**：策略来源换错/多算一次 AND，用户只会觉得"插件坏了"；
  *   3. **skill 召回形同关闭**：Bot 会话里没有真人消息，普通 query 口径恒为空串，
  *      必须走 `buildBotSkillQuery()`（取最后一条 `kind='bot'` 的消息剥信封）。
  *
  * 所以这里按验收清单逐条钉：
- *   ① Bot 会话 assemble 后没有 `<session_context>` / `<tdai_profile_memory>` /
- *      `<tdai_recalled_l1_memories>`（身份与记忆恒关，不是开关）；
- *   ② `knowledgeEnabled=true` 时有 `<knowledge_tools>`，false 时没有；
+ *   ① Bot 会话 assemble 后没有 `<tdai_agent_session_context>` / `<tdai_user_L3_core_memory>` /
+ *      `<tdai_recalled_L1_memories>`（身份与记忆恒关，不是开关）；
+ *   ② `knowledgeEnabled=true` 时有 `<tdai_knowledge_tools>`，false 时没有；
  *   ③ `botSkillInjectEnabled=false` 无 `<tdai_recalled_skills>`，true 且全局
  *      `skillsEnabled` 开时有；且 query 走的是 relay 正文（不是空串）；
  *   ④ 普通会话与改动前**逐字节一致**（策略形状 = `subagentReadPolicy` 的四个面，
@@ -93,6 +93,10 @@ const BASE = {
   dsbotLedgerPath: '',
   serviceId: 'svc', teamId: 't', agentId: 'a', userId: 'u', taskId: undefined,
   recallLimit: 5, recallTimeoutMs: 3000, skillRecallLimit: 3, skillRecallMinScore: 0,
+  // 这个夹具验的是"ds-bot 策略不改变普通会话的 system 输出"，所以固定走 L2 的
+  // 逃生舱（l2Ranking=false → L2 住 system 段）。相关性召回那一支不走 section，
+  // 不可能影响这份逐字节对比，所以不在这个夹具里出现。
+  l2Ranking: false,
 }
 
 const tempDirs = []
@@ -140,12 +144,16 @@ function withFetch({ knowledge = [] } = {}) {
       calls.knowledgeList += 1
       return reply({ items: knowledge })
     }
-    // 资产面：给一份"非空"画像，让普通会话的 <tdai_profile_memory> 真的出现
-    //（空资产时 renderProfileMemory 只输出总述、不带标签，测不出"是否恢复记忆面"）。
+    // 资产面：给一份"非空"画像，让普通会话的 L3 块真的出现
+    //（空资产时 L3/L2 块为空，测不出"是否恢复记忆面"）。
     if (path.endsWith('/v3/core/read')) return reply({ content: '# 用户画像\n\n- 偏好：先看文档，再动代码。' })
     if (path.endsWith('/v3/scenario/ls')) return reply({ entries: [{ path: 'scenes/dsbot.md', summary: 'ds-bot 集成讨论' }] })
     if (path.endsWith('/v3/meta/agent/get')) {
-      return reply({ agent_id: 'a', team_id: 't', name: 'TDAI memory', description: '记忆插件' })
+      // 带上拆分字段：身份块只读 role_prompt / rules_prompt（[Agent] 已删，§4.1）。
+      return reply({
+        agent_id: 'a', team_id: 't', name: 'TDAI memory', description: '记忆插件',
+        metadata_json: JSON.stringify({ ui: { role_prompt: 'ROLE-a', rules_prompt: 'RULES-a' } }),
+      })
     }
     return reply({})
   }
@@ -212,8 +220,10 @@ async function assemble(harness, session) {
   const assembly = {
     sections: [
       { name: 'harness:identity', text: 'You are an AI agent.' },
+      { name: 'tdai:preamble', text: '' },
       { name: 'tdai:session-context', text: '' },
-      { name: 'tdai:profile-memory', text: '' },
+      { name: 'tdai:user-l3', text: '' },
+      { name: 'tdai:user-l2', text: '' },
       { name: 'tdai:knowledge-tools', text: '' },
       { name: 'deployment:persona-prefix', text: 'base persona' },
     ],
@@ -369,7 +379,7 @@ try {
       },
       taskDetail: null,
       profiles: [{
-        ctx: { agentId: 'a', agentName: 'TDAI memory', isSelf: true },
+        // profiles 不再带 ctx（单一 tdai agent，§4.9）。
         l3: { content: '# 用户画像\n\n- 偏好：先看文档，再动代码。' },
         l2Entries: [{ path: 'scenes/dsbot.md', summary: 'ds-bot 集成讨论' }],
       }],
@@ -402,8 +412,10 @@ try {
       const assembly = {
         sections: [
           { name: 'harness:identity', text: 'You are an AI agent.' },
+          { name: 'tdai:preamble', text: '' },
           { name: 'tdai:session-context', text: '' },
-          { name: 'tdai:profile-memory', text: '' },
+          { name: 'tdai:user-l3', text: '' },
+          { name: 'tdai:user-l2', text: '' },
           { name: 'tdai:knowledge-tools', text: '' },
           { name: 'deployment:persona-prefix', text: 'base persona' },
         ],
@@ -421,8 +433,9 @@ try {
       oldSections.contexts['tdai:state'].text({ agent: { session: ORDINARY } }),
       '普通会话的 tdai:state 快照必须与改动前逐字节一致',
     )
-    assert.ok(textOf(newResult, 'tdai:session-context').includes('<session_context>'), '普通会话仍应注入身份')
-    assert.ok(textOf(newResult, 'tdai:profile-memory').includes('<tdai_profile_memory>'), '普通会话仍应注入画像')
+    assert.ok(textOf(newResult, 'tdai:session-context').includes('<tdai_agent_session_context>'), '普通会话仍应注入身份')
+    assert.ok(textOf(newResult, 'tdai:user-l3').includes('<tdai_user_L3_core_memory>'), '普通会话仍应注入 L3 画像')
+    assert.ok(textOf(newResult, 'tdai:user-l2').includes('<tdai_recalled_L2_scene_index>'), '普通会话仍应注入 L2 索引')
 
     // 普通会话的召回也逐字一致（新策略多了 skillInject 字段，不能改变 query 口径）。
     const recallHarness = (policy) => {
@@ -430,7 +443,7 @@ try {
       const runtime = {
         readEnabled: () => true,
         config: { ...parityCfg, skillRecallMinScore: 0 },
-        assets: { warm: () => Promise.resolve(null), peek: () => ({ ctxs: [] }) },
+        assets: { warm: () => Promise.resolve(null), peek: () => ({}) },
         client: {
           searchL1: async () => [{ id: 'm1', type: 'rule', content: '用户偏好：先读文档再动手', score: 0.91 }],
           searchSkills: async () => ({ items: [{ skill_id: 's1', name: 'tdai-team-knowledge', score: 9, description: '团队知识库检索' }] }),
@@ -449,7 +462,7 @@ try {
     const oldDecision = await runRecall(recallHarness(undefined))
     const normalize = (decision) => decision.messages.map((m) => ({ role: m.role, source: m.source, content: m.content }))
     assert.deepEqual(normalize(newDecision), normalize(oldDecision), '普通会话的召回注入必须与改动前逐字节一致')
-    assert.ok(messagesText(newDecision).includes('<tdai_recalled_l1_memories>'), '普通会话仍应有 L1 召回')
+    assert.ok(messagesText(newDecision).includes('<tdai_recalled_L1_memories>'), '普通会话仍应有 L1 召回')
     assert.ok(messagesText(newDecision).includes('<tdai_recalled_skills>'), '普通会话仍应有 skill 召回')
   }
 
@@ -459,8 +472,10 @@ try {
     try {
       const h = await bootFixture({ knowledgeEnabled: false })
       const result = await assemble(h, BOT)
-      assert.equal(textOf(result, 'tdai:session-context'), '', 'Bot 会话不应注入 <session_context>')
-      assert.equal(textOf(result, 'tdai:profile-memory'), '', 'Bot 会话不应注入 <tdai_profile_memory>')
+      assert.equal(textOf(result, 'tdai:session-context'), '', 'Bot 会话不应注入 <tdai_agent_session_context>')
+      assert.equal(textOf(result, 'tdai:user-l3'), '', 'Bot 会话不应注入 <tdai_user_L3_core_memory>')
+      assert.equal(textOf(result, 'tdai:user-l2'), '', 'Bot 会话不应注入 <tdai_recalled_L2_scene_index>')
+      assert.ok(textOf(result, 'tdai:preamble').length > 0, 'Bot lean 下总纲仍按 skills 面裁剪后注入')
       assert.equal(stateTextOf(h, BOT), '', 'Bot 会话不应有 tdai:state 快照（记忆面）')
 
       // pre-step：身份/记忆恒关 + skill 面开着 → 只注 skill，不注 L1。
@@ -468,7 +483,7 @@ try {
       const decision = await preStep(h, BOT, [BOT_RELAY])
       assert.equal(fetch.calls.searchL1, before.l1, 'Bot 会话不应做 L1 召回（记忆面恒关）')
       assert.equal(fetch.calls.searchSkills, before.skills + 1, 'Bot 会话应做 skill 召回（skill 面默认开）')
-      assert.ok(!messagesText(decision).includes('<tdai_recalled_l1_memories>'), 'Bot 会话不应出现 <tdai_recalled_l1_memories>')
+      assert.ok(!messagesText(decision).includes('<tdai_recalled_L1_memories>'), 'Bot 会话不应出现 <tdai_recalled_L1_memories>')
       assert.ok(messagesText(decision).includes('<tdai_recalled_skills>'), 'Bot 会话应出现 <tdai_recalled_skills>')
       // ③ skill query 必须走 buildBotSkillQuery：从 relay 信封里抽正文，而不是普通口径的空串。
       const query = fetch.calls.skillQueries.at(-1)
@@ -511,17 +526,17 @@ try {
     try {
       const h = await bootFixture({ knowledgeEnabled: true })
       const withKnowledge = await assemble(h, BOT)
-      assert.ok(textOf(withKnowledge, 'tdai:knowledge-tools').includes('<knowledge_tools>'),
-        'knowledgeEnabled=true 时 Bot 会话应有 <knowledge_tools>')
+      assert.ok(textOf(withKnowledge, 'tdai:knowledge-tools').includes('<tdai_knowledge_tools>'),
+        'knowledgeEnabled=true 时 Bot 会话应有 <tdai_knowledge_tools>')
       assert.ok(fetch.calls.knowledgeList >= 1, 'Bot 会话的知识面应真的打到 /v3/knowledge/list')
       assert.equal(textOf(withKnowledge, 'tdai:session-context'), '', '知识面开着也不该连带注入身份')
-      assert.equal(textOf(withKnowledge, 'tdai:profile-memory'), '', '知识面开着也不该连带注入画像')
+      assert.equal(textOf(withKnowledge, 'tdai:user-l3'), '', '知识面开着也不该连带注入画像')
 
       // 面板关掉知识总开关（volatile）：同一条 Bot 会话立即没有该段。
       h.config.knowledgeEnabled = false
       const withoutKnowledge = await assemble(h, BOT)
       assert.equal(textOf(withoutKnowledge, 'tdai:knowledge-tools'), '',
-        'knowledgeEnabled=false 时 Bot 会话不应有 <knowledge_tools>')
+        'knowledgeEnabled=false 时 Bot 会话不应有 <tdai_knowledge_tools>')
     } finally {
       fetch.restore()
     }
@@ -540,7 +555,7 @@ try {
       assert.ok(!messagesText(offDecision).includes('<tdai_recalled_skills>'), 'botSkillInjectEnabled=false 时不应有 <tdai_recalled_skills>')
       const offAssemble = await assemble(h, BOT)
       assert.equal(textOf(offAssemble, 'tdai:session-context'), '', 'skill 关掉时 Bot 会话仍无身份')
-      assert.equal(textOf(offAssemble, 'tdai:profile-memory'), '', 'skill 关掉时 Bot 会话仍无画像')
+      assert.equal(textOf(offAssemble, 'tdai:user-l3'), '', 'skill 关掉时 Bot 会话仍无画像')
 
       // (b) 面板打开（volatile 原地生效）→ 检索 + 注入。
       h.config.botSkillInjectEnabled = true
@@ -570,16 +585,16 @@ try {
 
       h.config.dsbotAwarenessEnabled = false
       const restored = await assemble(h, BOT)
-      assert.ok(textOf(restored, 'tdai:session-context').includes('<session_context>'),
+      assert.ok(textOf(restored, 'tdai:session-context').includes('<tdai_agent_session_context>'),
         '总闸关闭后身份必须恢复（Bot 会话按普通会话处理）')
-      assert.ok(textOf(restored, 'tdai:profile-memory').includes('<tdai_profile_memory>'),
+      assert.ok(textOf(restored, 'tdai:user-l3').includes('<tdai_user_L3_core_memory>'),
         '总闸关闭后画像必须恢复（记忆面）')
       assert.ok(stateTextOf(h, BOT).includes('TDAI memory 状态'), '总闸关闭后状态快照必须恢复（记忆面）')
 
       const decision = await preStep(h, BOT, [BOT_RELAY])
       assert.ok(fetch.calls.searchL1 > 0, '总闸关闭后 Bot 会话应恢复 L1 召回')
-      assert.ok(messagesText(decision).includes('<tdai_recalled_l1_memories>'),
-        '总闸关闭后 Bot 会话应出现 <tdai_recalled_l1_memories>')
+      assert.ok(messagesText(decision).includes('<tdai_recalled_L1_memories>'),
+        '总闸关闭后 Bot 会话应出现 <tdai_recalled_L1_memories>')
     } finally {
       fetch.restore()
     }

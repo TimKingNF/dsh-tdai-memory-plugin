@@ -6,7 +6,7 @@
  *
  *   session cwd → identityForWorkspace → 有效 team/agent
  *     → SessionAssets 按该身份拉 agent 详情 / L3
- *     → assemble 渲染 <session_context> / <tdai_profile_memory>
+ *     → assemble 渲染 <tdai_agent_session_context> / <tdai_user_L3_core_memory>
  *
  * fake client 只替代网络；资产的加载与渲染都走插件真实代码。断言两个工作区的 session
  * 注入文本互不相同、且未命中规则的第三个工作区回落到默认身份。
@@ -86,8 +86,10 @@ async function injectFor(sessionId, cwd) {
   const assembly = {
     sections: [
       { name: 'deployment:persona-prefix', text: 'BASE PERSONA' },
+      { name: 'tdai:preamble', text: '' },
       { name: 'tdai:session-context', text: '' },
-      { name: 'tdai:profile-memory', text: '' },
+      { name: 'tdai:user-l3', text: '' },
+      { name: 'tdai:user-l2', text: '' },
       { name: 'tdai:knowledge-tools', text: '' },
     ],
     contexts: [],
@@ -97,7 +99,8 @@ async function injectFor(sessionId, cwd) {
   const session = { id: sessionId, header: { cwd } }
   const result = await assemble(assembly, { agent: { session }, scope: {}, signal: undefined }, async () => assembly)
   const text = (name) => result.sections.find((s) => s.name === name)?.text ?? ''
-  return { sessionContext: text('tdai:session-context'), profileMemory: text('tdai:profile-memory') }
+  // [Agent] 已删（§4.1）：身份只能从 [Your Role] / [Your Rules] 认；L3 从裸标签块认。
+  return { sessionContext: text('tdai:session-context'), l3: text('tdai:user-l3'), preamble: text('tdai:preamble') }
 }
 
 // ── 1) 两个工作区各自命中不同的 team/agent → 注入文本必须不同 ────────────────
@@ -105,24 +108,27 @@ async function injectFor(sessionId, cwd) {
   const a = await injectFor('s-a', '/repo/a')
   const b = await injectFor('s-b', '/repo/b')
 
-  // session_context：身份块里是各自 agent 的 id / role / rules
-  assert.ok(a.sessionContext.includes('id: agt-a'), `A 应注入 agt-a：${a.sessionContext}`)
+  // 身份块：只有 [Your Role] / [Your Rules]（id / name / description 不再进 prompt）
+  assert.ok(a.sessionContext.startsWith('<tdai_agent_session_context>'), `A 应注入身份块：${a.sessionContext}`)
   assert.ok(a.sessionContext.includes('ROLE-agt-a') && a.sessionContext.includes('RULES-agt-a'), 'A 的角色 / 规则应来自 agt-a')
   assert.ok(!a.sessionContext.includes('agt-b'), 'A 不应出现 agt-b')
+  assert.ok(!a.sessionContext.includes('[Agent]'), '[Agent] 小块已删除')
 
-  assert.ok(b.sessionContext.includes('id: agt-b'), `B 应注入 agt-b：${b.sessionContext}`)
   assert.ok(b.sessionContext.includes('ROLE-agt-b') && b.sessionContext.includes('RULES-agt-b'), 'B 的角色 / 规则应来自 agt-b')
   assert.ok(!b.sessionContext.includes('agt-a'), 'B 不应出现 agt-a')
 
-  // profile_memory：L3 画像按有效身份加载
-  assert.ok(a.profileMemory.includes('L3-agt-a'), 'A 应注入 agt-a 的 L3')
-  assert.ok(!a.profileMemory.includes('L3-agt-b'), 'A 不应注入 agt-b 的 L3')
-  assert.ok(b.profileMemory.includes('L3-agt-b'), 'B 应注入 agt-b 的 L3')
-  assert.ok(!b.profileMemory.includes('L3-agt-a'), 'B 不应注入 agt-a 的 L3')
+  // L3 裸标签块：画像按有效身份加载
+  assert.ok(a.l3.startsWith('<tdai_user_L3_core_memory>'), `A 应注入 L3 块：${a.l3}`)
+  assert.ok(a.l3.includes('L3-agt-a'), 'A 应注入 agt-a 的 L3')
+  assert.ok(!a.l3.includes('L3-agt-b'), 'A 不应注入 agt-b 的 L3')
+  assert.ok(b.l3.includes('L3-agt-b'), 'B 应注入 agt-b 的 L3')
+  assert.ok(!b.l3.includes('L3-agt-a'), 'B 不应注入 agt-a 的 L3')
 
   // 两个会话的注入正文不能一样（这是本测试的核心断言）
   assert.notEqual(a.sessionContext, b.sessionContext)
-  assert.notEqual(a.profileMemory, b.profileMemory)
+  assert.notEqual(a.l3, b.l3)
+  // 总纲只按能力面裁剪、不依赖身份（§8：资产拉取失败时总纲不受影响）——两个工作区相同是对的。
+  assert.equal(a.preamble, b.preamble)
 }
 
 // ── 2) 资产缓存按会话隔离：peek 到的 identity 是各自的有效身份 ────────────────
@@ -140,10 +146,10 @@ async function injectFor(sessionId, cwd) {
 // ── 3) 未命中规则的第三个工作区：回落默认身份，且不串用 A/B 的资产 ───────────
 {
   const c = await injectFor('s-c', '/repo/other')
-  assert.ok(c.sessionContext.includes('id: agt-default'), `未命中应回落默认 agent：${c.sessionContext}`)
-  assert.ok(c.sessionContext.includes('ROLE-agt-default'))
-  assert.ok(c.profileMemory.includes('L3-agt-default'))
-  assert.ok(!c.profileMemory.includes('L3-agt-a') && !c.profileMemory.includes('L3-agt-b'))
+  assert.ok(c.sessionContext.includes('ROLE-agt-default'), `未命中应回落默认 agent：${c.sessionContext}`)
+  assert.ok(c.sessionContext.includes('RULES-agt-default'))
+  assert.ok(c.l3.includes('L3-agt-default'))
+  assert.ok(!c.l3.includes('L3-agt-a') && !c.l3.includes('L3-agt-b'))
   assert.equal(assets.peek('s-c')?.identity?.agent_id, 'agt-default')
 }
 
@@ -172,8 +178,10 @@ async function injectFor(sessionId, cwd) {
   const assembly = {
     sections: [
       { name: 'deployment:persona-prefix', text: 'BASE PERSONA' },
+      { name: 'tdai:preamble', text: '' },
       { name: 'tdai:session-context', text: '' },
-      { name: 'tdai:profile-memory', text: '' },
+      { name: 'tdai:user-l3', text: '' },
+      { name: 'tdai:user-l2', text: '' },
       { name: 'tdai:knowledge-tools', text: '' },
     ],
     contexts: [], tools: [], variables: {},
@@ -181,7 +189,7 @@ async function injectFor(sessionId, cwd) {
   const session = { id: 's-a-off', header: { cwd: '/repo/a' } }
   const result = await offAssemble(assembly, { agent: { session }, scope: {}, signal: undefined }, async () => assembly)
   const sessionContext = result.sections.find((s) => s.name === 'tdai:session-context')?.text ?? ''
-  assert.ok(sessionContext.includes('id: agt-default'), '总开关关闭时 /repo/a 也应用默认 agent')
+  assert.ok(sessionContext.includes('ROLE-agt-default'), '总开关关闭时 /repo/a 也应用默认 agent')
   assert.ok(!sessionContext.includes('agt-a'), '总开关关闭时不该出现覆盖值')
 }
 

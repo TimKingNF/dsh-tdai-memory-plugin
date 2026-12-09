@@ -2,9 +2,10 @@
  * dsh-tdai-memory-plugin — DSH 进程内的 TencentDB Agent Memory 插件。
  *
  * 读侧（enabled 总开关）：
- *   - system prompt 注入：<session_context>（agent/task 详情）、<tdai_profile_memory>
- *     （L3 persona + L2 场景索引，自有+借入）、<available_skills>、<knowledge_tools>
- *   - L1 自动召回：agent/pre-step 按本轮用户输入做自有+借入合并 top-K 检索
+ *   - system prompt 注入：<tdai_agent_session_context>（身份 + [Your Role] / [Your Rules]）、
+ *     <tdai_user_L3_core_memory>（当前用户的长期档案）；L2 场景索引随每轮召回消息注入
+ *     <tdai_knowledge_tools>，以及无标签的开篇总纲（按能力面裁剪）
+ *   - L1 自动召回：agent/pre-step 按本轮用户输入做单 agent top-K 检索
  *   - 只读工具（10 个）：tdai_memory_search / tdai_conversation_search / tdai_skill_search /
  *     tdai_read_scene / tdai_skill_view / tdai_memory_query / tdai_conversation_query / tdai_scenario_ls
  *     + 知识工具 tdai_knowledge_tools / tdai_knowledge_call
@@ -20,8 +21,8 @@
  *     口径与设计见 docs/task-capture-design.zh-CN.md。
  *
  * 子 agent 会话（DSH 派出去的子会话，session.header.origin === 'subagent'）默认
- * **只保留知识库与工具**：不注入身份（`tdai:session-context`）与记忆（`tdai:profile-memory`
- * / L1 召回 / `tdai:state` 快照）、不预热这些资产、不回流；但知识资产、`tdai:knowledge-tools`
+ * **只保留知识库与工具**：不注入身份（`tdai:session-context`）与记忆（`tdai:user-l3`
+ * / `tdai:user-l2` / L1 召回 / `tdai:state` 快照）、不预热这些资产、不回流；但知识资产、`tdai:knowledge-tools`
  * 路由、`tdai-team-knowledge` skill 与全部 10 个只读工具照常可用。`subagentInjectionEnabled=true`
  * 恢复"全量继承"（连身份与记忆一起给子会话）。能力面定义见 lib/subagent.mjs。
  *
@@ -183,7 +184,7 @@ export function apply(ctx, config = {}) {
      * 有没有配 user key（meta 面鉴权）。
      *
      * 为什么单独暴露：`identityComplete` 只覆盖四元组，user key 是**另一个维度**——
-     * 缺它时读侧（召回 / 注入）照常工作，只有 meta 面（agent/task 详情、借入资产、
+     * 缺它时读侧（召回 / 注入）照常工作，只有 meta 面（agent/task 详情、知识资源、
      * task 写入）会 401。写侧工具必须先判它，否则模型会拿到一句"HTTP 401"去猜。
      */
     hasUserKey() { return Boolean(str(live().cfg.userKey)) },

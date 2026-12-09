@@ -42,10 +42,10 @@ try {
 
 const FULL = {
   enabled: true, captureEnabled: true, recallEnabled: true, injectionEnabled: true,
-  sessionContextEnabled: true, agentPromptEnabled: true, agentPromptKeepBase: false,
+  sessionContextEnabled: true, agentPromptKeepBase: false,
   profileMemoryEnabled: true, skillsEnabled: true, knowledgeEnabled: false,
   endpoint: 'http://127.0.0.1:8420', serviceId: 'default', teamId: 'team-x', agentId: 'agt-x', userId: 'usr-x',
-  userKey: '', knowledgeEndpoint: '', taskId: '', recallLimit: 7,
+  userKey: '', knowledgeEndpoint: '', recallLimit: 7,
   skillRecallLimit: 3, skillRecallMinScore: 4,
   dsbotAwarenessEnabled: true, botSkillInjectEnabled: true, botWritebackEnabled: false,
   botContextDistillEnabled: true, botContextMessages: 5, botContextReuseMemory: false,
@@ -151,7 +151,7 @@ function dimmed(html, label) {
 // ── 4) 读侧总开关关闭：读侧置灰；写侧 Tab 不受影响 ──────────────────────────
 {
   const html = render({ enabled: false })
-  for (const label of ['L1 自动召回', 'System prompt 注入', '会话上下文（Agent / Task）', '知识库（wiki / code-graph）']) {
+  for (const label of ['L1 自动召回', 'System prompt 注入', '会话上下文（角色 / 规则）', '知识库（wiki / code-graph）']) {
     assert.equal(dimmed(html, label), true, `读侧总开关关闭时「${label}」应置灰`)
   }
   assert.ok(!html.includes('默认身份未填全'), '读侧总开关已关时不重复告警')
@@ -165,7 +165,7 @@ function dimmed(html, label) {
 {
   const html = render({ injectionEnabled: false })
   for (const label of [
-    '会话上下文（Agent / Task）', 'Agent 角色 / 规则 prompt', '保留原 persona 行',
+    '会话上下文（角色 / 规则）', '保留原 persona 行',
     '长期记忆（L3 画像 + L2 索引）', '知识库（wiki / code-graph）',
   ]) {
     assert.equal(dimmed(html, label), true, `注入总闸关闭时「${label}」应置灰`)
@@ -173,18 +173,12 @@ function dimmed(html, label) {
   assert.equal(dimmed(html, 'L1 自动召回'), false, 'L1 召回不依赖注入总闸')
 }
 
-// ── 6) 多级从属：agentPrompt ← sessionContext，keepBase ← agentPrompt + sessionContext ──
+// ── 6) 一级从属：keepBase ← sessionContext ──────────────────────────────────
 {
   const ctxOff = render({ sessionContextEnabled: false })
-  assert.equal(dimmed(ctxOff, 'Agent 角色 / 规则 prompt'), true, '父项（会话上下文）关闭时它必须灰')
-  assert.equal(dimmed(ctxOff, '保留原 persona 行'), true, '更下面一级也必须灰')
-
-  const promptOff = render({ agentPromptEnabled: false })
-  assert.equal(dimmed(promptOff, 'Agent 角色 / 规则 prompt'), false, '它自己只受父项约束')
-  assert.equal(dimmed(promptOff, '保留原 persona 行'), true, '父项关闭时子项必须灰')
+  assert.equal(dimmed(ctxOff, '保留原 persona 行'), true, '父项关闭时子项必须灰')
 
   const allOn = render()
-  assert.equal(dimmed(allOn, 'Agent 角色 / 规则 prompt'), false, '全开时不灰')
   assert.equal(dimmed(allOn, '保留原 persona 行'), false, '全开时不灰')
 }
 
@@ -301,4 +295,29 @@ function dimmed(html, label) {
   assert.ok(!html.includes('读侧总开关'), '不可用时不该渲染可编辑控件')
 }
 
-console.log('settings card render tests passed: Tab / 折叠分组 / 横向溢出 / 置灰矩阵 / 工作区 Agent / secret / 不可用自解释')
+// ── 12) C7 原则段开关：上板、默认关、置灰关系 ──────────────────────────────
+//
+// C7 要求开关“上板且在关位”。这条只有渲染层能看到（schema 只能证明字段存在）。
+//
+// C3（同源软上限）已于 2026-12-06 全量取证后移除，见 test/recall.test.mjs 的 20) 注释。
+{
+  const html = render()
+  assert.ok(html.includes('召回原则段（八条）'), '读侧 Tab 应有「召回原则段（八条）」开关')
+
+  // 默认关（defaultOff）→ 勾选框不勾；否则用户会以为它已经在生效
+  {
+    const at = html.indexOf('召回原则段（八条）')
+    const label = html.slice(html.lastIndexOf('<label', at), at)
+    assert.ok(!label.includes('checked=""'), 'C7 开关默认必须是关（勾选框不勾）')
+  }
+
+  // 关掉 L1 召回 → 原则段开关置灰（它只影响召回块）
+  {
+    const off = render({ recallEnabled: false })
+    assert.equal(dimmed(off, '召回原则段（八条）'), true, '「L1 自动召回」关闭 → 原则段开关置灰')
+    assert.ok(off.includes('「L1 自动召回」已关闭，此项暂不生效'), '置灰 tooltip 应点名 L1 召回')
+  }
+  assert.equal(dimmed(render({ enabled: false }), '召回原则段（八条）'), true, '读侧总开关关闭 → 原则段开关置灰')
+}
+
+console.log('settings card render tests passed: Tab / 折叠分组 / 横向溢出 / 置灰矩阵 / 工作区 Agent / secret / 不可用自解释 / C7 原则段开关')

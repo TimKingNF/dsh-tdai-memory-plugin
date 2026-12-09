@@ -26,7 +26,7 @@ function readPatchConfig() {
   const path = process.env.TDAI_MEMORY_PATCH || join(homedir(), '.dsh', 'profiles', 'web', 'cordis.patch.yml')
   const text = readFileSync(path, 'utf8')
   const pick = (key) => text.match(new RegExp(`^\\s*${key}:\\s*(\\S+)\\s*$`, 'm'))?.[1]
-  // !!js 表达式的行（如 taskId）取不到纯值，这里只关心四个朴素字段
+  // !!js 表达式的行（如 endpoint / serviceId）取不到纯值，这里只关心三个朴素字段
   return { path, userKey: pick('userKey'), teamId: pick('teamId'), userId: pick('userId') }
 }
 

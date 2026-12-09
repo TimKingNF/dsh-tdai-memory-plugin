@@ -121,7 +121,7 @@ function fakeHost({ withPlugin = true, cfg = {}, asset = null } = {}) {
   // 宿主的其余 section（模拟真实 preset 的一部分）
   const hostSections = [
     { name: 'harness:identity', order: DSH_SECTION_ORDERS.HARNESS_IDENTITY, text: 'You are an AI agent.' },
-    { name: 'deployment:persona', order: DSH_SECTION_ORDERS.DEPLOYMENT_PERSONA, text: 'You are ARK-ALPHA.' },
+    { name: 'deployment:persona', order: DSH_SECTION_ORDERS.DEPLOYMENT_PERSONA_PREFIX, text: 'You are ARK-ALPHA.' },
     { name: 'plan:policy', order: DSH_SECTION_ORDERS.PLAN_POLICY, text: 'PLAN-POLICY-MARKER' },
     { name: 'team:policy', order: DSH_SECTION_ORDERS.TEAM_POLICY, text: 'TEAM-POLICY-MARKER' },
     { name: 'tool:read', order: DSH_SECTION_ORDERS.TOOL_READ, text: 'TOOL-READ-MARKER' },
@@ -170,11 +170,16 @@ function fakeHost({ withPlugin = true, cfg = {}, asset = null } = {}) {
 
 const sampleAsset = {
   identity: { session_id: 's1' },
-  agentDetail: { id: 'a', name: 'Coder', description: 'd', prompt: 'p' },
+  // 身份块只读 rolePrompt / rulesPrompt（[Agent] 已删，§4.1）：给一个可见标记。
+  agentDetail: { rolePrompt: 'SESSION-ROLE-MARKER', rulesPrompt: 'SESSION-RULES-MARKER' },
   taskDetail: null,
-  profiles: [{ ctx: { agentId: 'a', agentName: 'Coder', isSelf: true }, l3: { content: 'L3-PERSONA-MARKER' }, l2Entries: [] }],
+  // profiles 不再带 ctx（单一 tdai agent，§4.9）。
+  profiles: [{ l3: { content: 'L3-MARKER' }, l2Entries: [{ path: 'scenes/a.md', summary: 'L2-SUMMARY-MARKER' }] }],
   skills: { listing: '- sk1: one' },
-  knowledge: [],
+  knowledge: [{
+    knowledge_id: 'k1', type: 'code-graph', service_url: 'http://kb',
+    repo_url: 'https://github.com/acme/repo.git', repo_slug: 'acme/repo', branch: 'main', name: 'repo 索引',
+  }],
 }
 
 const ctxFor = (sessionId = 's1') => ({ agent: { session: { id: sessionId } }, scope: {}, signal: undefined })
@@ -213,11 +218,20 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
 {
   const { sections } = fakeHost({ asset: sampleAsset })
   const actual = [...sections.values()].map((s) => [s.name, s.order])
+  // 段表抄本（docs/prompt-layout-alignment.zh-CN.md §6 第 10 项）：519–523 连号。
   const expected = [
+    ['tdai:preamble', SECTION_ORDERS.preamble],
     ['tdai:session-context', SECTION_ORDERS.sessionContext],
-    ['tdai:profile-memory', SECTION_ORDERS.profileMemory],
+    ['tdai:user-l3', SECTION_ORDERS.userL3],
+    ['tdai:user-l2', SECTION_ORDERS.userL2],
     ['tdai:knowledge-tools', SECTION_ORDERS.knowledgeTools],
   ]
+  assert.deepEqual(
+    [SECTION_ORDERS.preamble, SECTION_ORDERS.sessionContext, SECTION_ORDERS.userL3, SECTION_ORDERS.userL2, SECTION_ORDERS.knowledgeTools],
+    [519, 520, 521, 522, 523],
+    'SECTION_ORDERS 必须是 519–523 连号',
+  )
+  assert.equal(SECTION_ORDERS.stateContext, 560, '状态快照走 context 通道，order 560')
   assert.deepEqual(actual, expected, '注册结果必须与 SECTION_ORDERS 表一致')
 
   const orders = actual.map(([, o]) => o)
@@ -231,46 +245,61 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
 // ── 3) 首次求值必须为空（动态 section 只是占位）───────────────────────────────
 {
   const { sections } = fakeHost({ asset: sampleAsset })
-  for (const name of ['tdai:session-context', 'tdai:profile-memory', 'tdai:knowledge-tools']) {
+  for (const name of ['tdai:preamble', 'tdai:session-context', 'tdai:user-l3', 'tdai:user-l2', 'tdai:knowledge-tools']) {
     assert.equal(sections.get(name).text(ctxFor()), '', `${name} 的同步 text 必须是空串占位`)
   }
 }
 
 // ── 4) 端到端装配：顺序 + 内容 + 不碰别人的段 ─────────────────────────────────
 {
-  const { assemble } = fakeHost({ asset: sampleAsset })
+  const { assemble } = fakeHost({ asset: sampleAsset, cfg: { knowledgeEnabled: true, l2Ranking: false } })
   const rendered = renderPrompt(await assemble(ctxFor()))
 
-  // 内容标记都在
-  assert.ok(rendered.includes('<session_context>'), 'session_context 应被注入')
-  assert.ok(rendered.includes('L3-PERSONA-MARKER'), 'L3 persona 应被注入')
-  assert.ok(rendered.includes('tdai_skill_view'), 'skills 块应被注入')
-  assert.ok(rendered.includes('TencentDB Agent Memory 已接入'), '插件总述应被注入')
+  // 这里验的是**逃生舱**那条路径（l2Ranking=false → L2 住 system、按 ls 原顺序）。
+  // 相关性召回那一支不往 system 写（section 恒空），由 test/sections.test.mjs 1c-2
+  // 与 test/recall.test.mjs 5e 分别钉住。
 
-  // 相对顺序：插件块整体在 persona 之后、策略段与 tool 段之前
+  // 内容标记都在（2026-12 排版：总纲 + 5 段）
+  assert.ok(rendered.includes('<tdai_agent_session_context>\n[Your Role]'), '身份块应被注入')
+  assert.ok(rendered.includes('你的角色与规则写在'), '开篇总纲应被注入')
+  assert.ok(rendered.includes('<tdai_user_L3_core_memory>\nL3-MARKER'), 'L3 块应被注入')
+  assert.ok(rendered.includes('<tdai_recalled_L2_scene_index>\n- `scenes/a.md` — L2-SUMMARY-MARKER'), 'L2 块应被注入')
+  assert.ok(rendered.includes('<tdai_knowledge_tools>'), '知识路由块应被注入')
+  // 旧包装 / 旧标签不得再出现（§8 静态断言"lib 内无 <profile"在测试层的对应物）
+  for (const legacy of ['<tdai_profile_memory>', '<profile', 'owner="self"', '<context_map>',
+    '<memory-tools-guide>', '<session_context>', 'TencentDB Agent Memory 已接入']) {
+    assert.ok(!rendered.includes(legacy), `渲染产物里不得再出现旧形态 ${legacy}`)
+  }
+  assert.ok(!rendered.includes('与上面的个人档案无关'), '知识块文案不得再写「上面」这类位置词')
+
+  // 相对顺序：总纲在身份块之前，5 段按 519–523 排，整体在策略段与 tool 段之前
   const at = (needle) => {
     const i = rendered.indexOf(needle)
     assert.ok(i >= 0, `未找到标记：${needle}`)
     return i
   }
   const persona = at('You are ARK-ALPHA.')
-  const overview = at('TencentDB Agent Memory 已接入')
-  const sessionCtx = at('<session_context>')
-  const profile = at('<tdai_profile_memory>')
+  const preamble = at('你的角色与规则写在')
+  // 总纲正文里也引用 `<tdai_agent_session_context>` 字面量，所以定位真实块要带下一行锚点。
+  const sessionCtx = at('<tdai_agent_session_context>\n[Your Role]')
+  // 总纲的清单行也含同样标签名：定位真实块要带块内正文锚点。
+  const l3 = at('<tdai_user_L3_core_memory>\nL3-MARKER')
+  const l2 = at('<tdai_recalled_L2_scene_index>\n- `scenes/a.md` — L2-SUMMARY-MARKER')
+  const knowledge = at('<tdai_knowledge_tools>\n团队知识库已绑定')
   const planPolicy = at('PLAN-POLICY-MARKER')
   const teamPolicy = at('TEAM-POLICY-MARKER')
   const toolRead = at('TOOL-READ-MARKER')
 
-  assert.ok(persona < overview, '插件段应在 persona 之后')
-  // 总述（原 tdai:overview）已并入 tdai:profile-memory 段的开头 —— 依据 §5.1 第 4 条决定。
-  // 因此它的位置天然是"session-context 之后、<tdai_profile_memory> 标签之前"。
-  assert.ok(sessionCtx < overview, '总述应排在 session-context 之后')
-  assert.ok(overview < profile, '总述应排在 <tdai_profile_memory> 标签之前（同一段内、标签之外）')
+  assert.ok(persona < preamble, '总纲应在 persona(0) 之后')
+  assert.ok(preamble < sessionCtx, '总纲(519)应在身份块(520)之前')
+  assert.ok(sessionCtx < l3 && l3 < l2 && l2 < knowledge, '5 段必须按 520→521→522→523 排')
   // 分带不变式：插件整体落在 deployment:persona(0) 之后、team:policy(600) 之前。
-  // 与 plan:policy(500) 的关系是"各占各的"：我们的连号段(520–523)整体在 500 之后，
+  // 与 plan:policy(500) 的关系是"各占各的"：我们的连号段(519–523)整体在 500 之后，
   // 但 team:policy(600) 才是不能越过的边界——越过就进了策略带。
-  assert.ok(profile < teamPolicy, '插件段必须整体位于 team:policy(600) 之前，不得进入 610–799 策略带')
-  assert.ok(profile < toolRead, '插件段必须整体位于 tool:*(1000+) 之前')
+  assert.ok(knowledge < teamPolicy, '插件段必须整体位于 team:policy(600) 之前，不得进入 610–799 策略带')
+  assert.ok(knowledge < toolRead, '插件段必须整体位于 tool:*(1000+) 之前')
+  // plan:policy(500) 是 DSH 自己的段，允许在总纲之前（519 > 500）
+  assert.ok(planPolicy < preamble, 'plan:policy(500) 在总纲(519) 之前')
 
   // 别人的段原样保留
   assert.ok(rendered.includes('You are an AI agent.'), '不得改动 harness:identity')
@@ -282,8 +311,9 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
   const { assemble } = fakeHost({ asset: sampleAsset, cfg: { injectionEnabled: false } })
   const result = await assemble(ctxFor())
   const byName = Object.fromEntries(result.sections.map((s) => [s.name, s.text]))
+  assert.equal(byName['tdai:preamble'], '', 'injection 关闭时总纲应保持空')
   assert.equal(byName['tdai:session-context'], '', 'injection 关闭时动态段应保持空')
-  assert.equal(byName['tdai:profile-memory'], '', 'injection 关闭时动态段应保持空')
+  assert.equal(byName['tdai:user-l3'], '', 'injection 关闭时动态段应保持空')
 }
 
 // ── 6) readEnabled=false：连总述也不注入 ──────────────────────────────────────
@@ -291,7 +321,8 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
   const { assemble } = fakeHost({ asset: sampleAsset, cfg: { enabled: false } })
   const result = await assemble(ctxFor())
   const byName = Object.fromEntries(result.sections.map((s) => [s.name, s.text]))
-  assert.equal(byName['tdai:profile-memory'], '', '总开关关闭时该段（含总述）应为空')
+  assert.equal(byName['tdai:user-l3'], '', '总开关关闭时 L3 段应为空')
+  assert.equal(byName['tdai:preamble'], '', '总开关关闭时总纲应为空')
 }
 
 // ── 7) 无 sessionId / 资产缺失：不崩、保持空 ──────────────────────────────────
@@ -306,10 +337,10 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
   const result2 = await assemble2(ctxFor())
   const byName2 = Object.fromEntries(result2.sections.map((s) => [s.name, s.text]))
   assert.equal(byName2['tdai:session-context'], '', '资产不可用时应保持空且不崩')
-  // 总述并入 profile-memory 段的附带好处：资产拉取失败时这一段仍非空，
-  // 模型依然知道"有记忆能力、可以用工具查"（旧设计里它是独立静态段）。
-  assert.ok(byName2['tdai:profile-memory'].includes('TencentDB Agent Memory 已接入'),
-    '资产不可用时 profile-memory 段仍应包含插件总述')
+  assert.equal(byName2['tdai:user-l3'], '', '资产不可用时 L3 应为空且不崩')
+  // 总纲不依赖资产（§8）：资产拉取失败时它照常注入，模型依然知道有记忆能力与标签职责。
+  assert.ok(byName2['tdai:preamble'].includes('记忆分四层'),
+    '资产不可用时总纲仍应完整（它不依赖资产）')
 }
 
 // ── 8) tdai:state 走 context 通道（user 角色消息），不进 system ────────────────

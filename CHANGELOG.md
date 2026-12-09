@@ -4,6 +4,13 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+> **测试范围声明（0.8.1）**：本版是兼容性声明变更版。DSH **`0.2.2-rc.1`**（npm `latest`，本机当前运行版）
+> 与 **`0.2.1-rc.5`** 上均为真机运行：读侧注入（`session_context` / L3 画像 / L2 索引 / knowledge 段）、
+> L1 自有+借入召回、云端 skill 召回、14 个 `tdai_*` 工具均实际生效（本轮实测 `tdai_memory_search` 真返回数据）。
+> 隔离宿主上 `--dump-config` 为 `EXIT=0`、无 skip / incompatible 告警；`--dump-config-schema` 的诊断
+> 与"同一 profile 不装本插件"的基线**完全一致（差集 0）**。设置页保存后热更新、写侧回流、子 agent 抑制
+> 三项仍未做真机冒烟，逐项状态见 [docs/dsh-0.2.2-adaptation.md](docs/dsh-0.2.2-adaptation.md) §6。
+>
 > **测试范围声明（0.8.0）**：ds-bot 适配在 **DeepSeek Harness `0.2.0-rc.2`** +
 > **TencentDB-Agent-Memory `v2.0.1`** + **ds-bot 当前 main** 上实测：四态判定、lean 读侧（Bot 会话零身份
 > 零记忆、skill 仅命中时注入）、群聊自蒸摘要回写、私聊「人话 + 终稿」回写、台账断点与幂等位均跑通。
@@ -23,6 +30,166 @@
 ---
 
 ## [Unreleased]
+
+### 读侧：L2 场景块改名 `<tdai_recalled_L2_scene_index>`
+
+- 标签由 `<tdai_user_L2_scene_index>` 改为 `<tdai_recalled_L2_scene_index>`：块的内容是**每轮按当前问题
+  召回的前 K 条**，与 `<tdai_recalled_L1_memories>` / `<tdai_recalled_skills>` 同族；`tdai_user_` 前缀
+  保留给常驻的 L3 画像（`<tdai_user_L3_core_memory>`）。
+- 连带同步：总纲里的 L2 行、`tdai_read_scene` / `tdai_scenario_ls` 的工具描述与参数说明（「路径必须来自
+  `<tdai_recalled_L2_scene_index>`」）、`lib/text.mjs` 与 `lib/capture.mjs` 的剥离清单、README 双语、
+  提示词设计/排版规格文档。
+- **兼容**：剥离清单里旧名 `<tdai_user_L2_scene_index>` 与新名**双写一版**（历史会话里的旧块仍会被剥掉，
+  不写回 L0）；注入侧只出新名。
+- 字节：总纲 2,262 → 2,266 B（+4）；L2 块 353 → 361 B（开闭标签各 +4）；工具 schema 合计
+  9,205 → 9,221 B（`tdai_read_scene` +12、`tdai_scenario_ls` +4）。
+
+### 读侧：会话上下文块收窄为只装角色 / 规则（删 `[Task]`、合并开关、下线 `taskId`）
+
+**动机**：块里原本装三样东西（`[Agent]` 身份小块、`[Your Role]` / `[Your Rules]`、`[Task]`），
+三者生命周期不同，逼出了两个并列开关（`sessionContextEnabled` / `agentPromptEnabled`）——
+面板上看起来像重复项。而 `[Task]` 与 `taskId` 在实际使用中没有承载任何判断（本机所有会话都未配置）。
+
+**改动**
+
+- `<tdai_agent_session_context>` 只装 `[Your Role]` / `[Your Rules]`；`[Agent]`（2026-12-09 早些时候）
+  与 `[Task]`（本次）都已删除。
+- 删除 `agentPromptEnabled`：块与角色 / 规则同生共死，开 = 块 + 两段 + persona 指引句，
+  关 = 三者一起消失。
+- 删除 `taskId` 配置项与 `TDAI_MEMORY_TASK_ID` env 映射；资产层不再拉 task 详情，
+  L1 检索与工具调用不再携带 `taskId`（`baseIdentity` 去 `task_id`）。
+- 文案同步：persona 指引句改为 "Your role and rules are defined in..."（去掉 identity）；
+  总纲身份行改为「你的角色与规则（[Your Role] / [Your Rules]）。」（去掉「及当前任务 [Task]」）；
+  面板项改名「会话上下文（角色 / 规则）」。
+- 测试：`sections` / `smoke` / `prompt-budget`（总纲 2,314 → 2,262 B）/ `assets-budget` /
+  `settings-card-render` / `section-registry` / `workspace-agents` 同步。
+
+**兼容性**：旧配置里残留的 `agentPromptEnabled` / `taskId` 会被忽略（schemastery 的 object 保留未知键，
+但没有读者）。若旧配置把 `agentPromptEnabled` 设为 false，升级后该块会重新出现 —— 这是本次语义
+（块不再有"只留 task"这一态）。
+
+**未验证**：删除 `taskId` 对 L1 检索范围的影响未实测（服务端是否用 `task_id` 做过滤没有契约证据）；
+本机历史实测 `task_id` 全为空串（`lib/text.mjs:159`），预期无差异。
+
+### 读侧：L2 场景改成按相关性召回（BM25，客户端实现）
+
+**动机（取证）**：`/v3/scenario/ls` 返回全量条目，但**不排序**（MemoryCore
+`src/gateway/v2-router.ts` 的 `handleScenarioLs` 直接返回 `backend.listObjects()` 的顺序）。
+所以旧行为「取前 3 条」本质是存储列举顺序的前 3 个，既不是最近更新、也不是最相关。
+
+**改动**
+
+- 新增 `lib/bm25.mjs`（~110 行，纯函数、零依赖）：中文二元组 + 英文小写词分词、倒排索引、
+  `k1=1.2 / b=0.75`。不使用 jieba（本插件只依赖 schemastery）。
+- 新增 `lib/l2-recall.mjs`：`rankL2Entries(entries, query, { limit, minRatio, budgetChars })`。
+  文档 = `path 词 ×3` + **完整 summary**；只收 `score ≥ 最高分 × l2MinRatio`（默认 0.1）；
+  **零分条目不拿来凑数**，零命中时退化为原顺序前 K（保底，避免模型以为没有 L2）。
+- **注入通道迁移**：`<tdai_recalled_L2_scene_index>` 从 system section（order 522）搬到
+  每轮召回消息（与 L1 同一条、排在 L1 之前）。两条硬理由：
+  1. `systemPrompt.assemble()` 在 `preStep()` 开头跑，而本轮 user 消息在 `step()` 里才
+     `session.append("user/message")`（`dsh-agent-loop/lib/index.js:692` 早于 `:875`）——
+     section 里**拿不到本轮问题**，只能拿上一轮；
+  2. 每轮变化的 system 段会打掉整段前缀缓存（本插件自己立过的规则，见 `lib/assets.mjs` 顶部）。
+- **摘要不再截 200 字符**：打分用全文、渲染也原文。成本改由 **`l2BlockBudgetChars`**
+  （默认 6,000 **字符**）在选条阶段整条控制：装不下就整条跳过（绝不切半句），
+  **第一名无条件保留**。典型 3 条中/小块约 1–3 千字符（≈ 0.8–2.3K tokens）；
+  最坏情形（第一名就是现状那条 8,530 字符的大块）约 8.5 千字符 ≈ 6K tokens/轮。
+  换算留在这里是为了让“要不要动那个大块”有数字可看：**预算只管不失控，降成本靠压缩 summary**。
+- 候选上限 200（`L2_CANDIDATE_LIMIT`；`maxScenes` 默认 100 留一倍余量）：在拉取阶段就切到 K
+  会提前丢掉最相关的块。⚠️ 它是**防御上限、不是全量**：场景数超过 200 时，超出部分按
+  `/v3/scenario/ls` 存储顺序被截掉且不参与排序，这种情况会打一行日志（不静默失准）。`l2Limit` 只在注入时生效，且**上了设置页**（1–20，默认 3）。
+- **参数不是拍脑袋定的**：4 类真实风格文档（**摘要字符数实测 88 / 570 / 3,319 / 186**）× 5 组
+  中文查询的离线实测——全量 `b=0.75` 与 `b=0.9` 排序**逐条一致**（不做调参），而「段级 max-pooling」
+  5 问错 2 问（3/5，短段落靠高 idf 抢分），所以**不做段落切分**。
+  两项都可复现：`node test/eval/bm25-params.mjs`（手工跑，断言写在里面）；
+  顶端那五问已固化为 `test/l2-recall.test.mjs` 的长度偏置回归（5/5 Top-1）+ b 不变量断言。
+- **逃生舱**：`l2Ranking`（仅部署期，默认 `true`）。置 `false` 时回到改造前形态——
+  system section（order 522）+ `/v3/scenario/ls` 原顺序取前 K，唯一差异是摘要不截断。
+- 另两个部署期旋钮：`l2BlockBudgetChars`（0 = 不限）、`l2MinRatio`（0 = 不闸）。
+- 观测：只在退化/截断时打一行 `[l2] …` 日志；召回消息的 `summary` 头会带「L2 场景索引 N 条」。
+- 总纲里 L2 那一行同步改写（「本轮按当前问题选出的最相关 K 条，不是全量；摘要为完整内容」），
+  全开字节数 **2,134 → 2,314 B**（上界 2,400 B 仍成立）。
+
+**代价与边界**（实测，非估值）：BM25 在 200 条 × 1,140 字符摘要上的开销是**冷启动 26 ms**
+（首次建索引）、**热路径 0.17 ms**（缓存命中，资产数组不变）、**换资产重建 16 ms**；纯 CPU，无额外 HTTP。
+每轮注入块从 ~700 B 涨到**约 1–3 千字符**（≈ 0.7–2K tokens），大块在场时最高约 8.5 千字符（≈ 6K tokens）；
+块预算按**字符**计（中文 1 字符 ≈ 3 字节），量的是实际渲染后的块长度，不是逐条估算。
+零额外往返：候选来自会话资产缓存（同一轮的 assemble 已 `ensure`）。
+
+### 读侧：召回块来源标记 + 可选八条原则段（A/B 评测未完成）
+
+- `<tdai_recalled_l1_memories>` 每行带 `[src=xxxx·n=N]`，块头多一行「N 组内容相同」统计；多个 agent 命中
+  同一 `id` 时按 `id` 合并（同一条记忆不再渲染两遍）。
+  `src=` 是**内容指纹**，不是来源 ID —— `/v3/atomic/search` 不返回来源字段（2026-12-06 本机实测），
+  所以这一项做的是「同文分组」，不是「按来源去重」。
+- 新增 `<tdai_recall_usage_principles>` 八条原则段，`recallPrinciplesEnabled` **默认 false**；打开后插在
+  召回块之前、不占 4000 字符预算（两臂记忆内容逐字节相同，便于单变量 A/B）。
+- 代价实测：8 条查询 × `limit=20` 下，4000 字符预算内 112 条 → 106 条（少 6 条）；单条块固定开销 +77 字符。
+- **已移除：同源软上限 `recallPerSourceMax`（C3）。** 2026-12-06 全量取证后删除：L1 全集枚举 **1133 条**，
+  同文组规模分布 `{1:1131, 2:1}`、规模 ≥3 的组 **0 个**；28 查询 × `limit=20` 的单查询口径（C3 真实生效场景）同样 0。
+  触发条件是「≥3 条同文、不同 id」，在本机从未成立；且它是「降权不删除」——即使触发也只重排、交给
+  `recallLimit` / 预算去裁。故整项删除（`capPerSource`、面板项、env、schema 与夹具）。由它自己引入的
+  “同源软上限”这个名称本身就是误设：来源维度做不到（端点不返回来源字段），它数的是内容指纹。
+  内容分组与 `src=` 渲染不变，仍由 20c / 21) / 22b) 钉住。
+- 回流链路：写侧按 `tdai_*` 前缀再兜一层剥离，并去掉「剥完为空就回落原文」的兜底（注入块不得写回 L0）。
+- **评测未完成**：A/B 预注册已就绪（[docs/recall-migration-eval.md](docs/recall-migration-eval.md)），但本机
+  没有可用模型路由的凭据，**0 次模型调用**，两个判据的 A/B 计数均未取得。因此本条**不宣称「已验证有效」**，
+  原则段保持默认关。验收报告：
+  [docs/recall-migration/recall-sourceid-acceptance.zh-CN.md](docs/recall-migration/recall-sourceid-acceptance.zh-CN.md)。
+
+## [0.9.0] - 2026-12-09
+
+### 提示词排版对齐 + 单一 tdai agent（**breaking**）
+
+按 [docs/prompt-layout-alignment.zh-CN.md](docs/prompt-layout-alignment.zh-CN.md) §6 施工单落地：开篇总纲（无标签，order 519）
+取代旧的 `<context_map>` / `<memory-tools-guide>`，身份块与 L3/L2 拆成独立块，读写都只面向
+`identityForWorkspace()` 解析出的**一个** tdai agent。**四条 breaking**：
+
+- **标签名全换**：`<session_context>` → `<tdai_agent_session_context>`（Agent 身份小块删除，
+  `[Role]` / `[Rules]` → `[Your Role]` / `[Your Rules]`）；`<tdai_profile_memory>` 拆成
+  `<tdai_user_L3_core_memory>` + `<tdai_recalled_L2_scene_index>`（不再有 `<profile owner=…>` 分组）；
+  `<knowledge_tools>` → `<tdai_knowledge_tools>`；`<tdai_recalled_l1_memories>` → `<tdai_recalled_L1_memories>`。
+  system 段表变为 **519–523 连号五段**（preamble / session-context / user-l3 / user-l2 / knowledge-tools）。
+- **`profiles` 结构去掉 `ctx`**：`[{ ctx, l3, l2Entries }]` → `[{ l3, l2Entries }]`（单 agent 后归属没有第二方）。
+- **L1 行格式变化**：去掉 `[self]` / `[from …]` 来源标记，只留 `[type] [score=…] [src=…·n=…]`；
+  `src=` / `n=` 仍是内容指纹语义（同指纹 ≠ 同源，块头统计行不变）。
+- **借入（borrowed）能力下线**：不再解析 `agent-fixed-asset` 里 `chat_memory` 类型的借入绑定
+  （不再支持跨 agent 借入画像与召回）、不再并发召回多个 ctx；**知识资产绑定（`llm_wiki` /
+  `code_graph`）仍照常解析**，知识路由与知识工具不受影响。有借入配置的环境会少掉那部分
+  L3/L2 与 L1 命中。回滚说明见该文档 §7。
+
+兼容与回流：`lib/text.mjs` / `lib/capture.mjs` 的剥离名单**新旧标签双写**（历史会话里的旧块仍会被剥掉）；
+`lib/tools.mjs` 的 `tdai_read_scene` / `tdai_scenario_ls` 描述改为指向 `<tdai_recalled_L2_scene_index>`
+（工具 schema 字节数变化已随基线重生成）。设置面板与 README 的标签表同步换名，借入措辞删除。
+
+## [0.8.1] - 2026-11-07
+
+### 兼容性声明：补 `engines.dsh`、抬 `engines.node`（不改行为）
+
+`package.json` 之前既没有 `engines.dsh`，也没有任何 `@deepseek-ai/dsh*` 的 `peerDependencies`。
+DSH 0.2.1-rc.1 起「第三方插件版本兼容性优先按 `engines.dsh` 判断」，两份声明都没有时
+`evaluatePluginCompatibility()` 返回空对象 = **PASS，但那是没判**：装到任何版本都报通过，
+真改坏契约时宿主也不会拦，只会表现为读侧不注入 / 设置页不可用的无声失效。
+
+本版只改清单，让闸门真正生效：
+
+```json
+"engines": { "node": ">=24.9.0", "dsh": ">=0.2.1-rc.5 <0.3.0-0" }
+```
+
+- 上界写 `<0.3.0-0`：`<0.3.0` 会把 `0.3.0-rc.1` 放进来，负对照必须被 REJECT。
+- 下界取 `0.2.1-rc.5`（本机真机跑过的那一档）；`0.2.0-rc.2` 不再是声明范围，实测被拒。
+- `engines.node` 从 `>=22` 抬到 `>=24.9.0`，与 DSH `0.2.2` 的硬门槛一致。
+
+闸门实测（官方 `evaluatePluginCompatibility()`，宿主安装树）：
+
+| 运行时 | 结果 |
+| --- | --- |
+| `0.2.1-rc.4` | REJECT |
+| `0.2.1-rc.5`、`0.2.2-alpha.3`、`0.2.2-rc.1`、`0.2.3` | PASS |
+| `0.2.0-rc.2`、`0.3.0-rc.1` | REJECT（后者是负对照，用来证明上界没写错） |
+
+契约面逐项核对与隔离彩排记录见 [docs/dsh-0.2.2-adaptation.md](docs/dsh-0.2.2-adaptation.md)。
 
 ### 修复：审查发现的 4 处静默缺陷（资产缓存 / 面板判重 / 保存锁 / 裸会话身份）
 

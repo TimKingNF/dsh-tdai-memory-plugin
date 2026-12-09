@@ -189,9 +189,11 @@ assert.equal(identitySourceOf(undefined), 'env', 'describe 不可用 → env')
 
 // systemPrompt sections
 const sectionNames = registered.sections.map((s) => s.name)
-for (const n of ['tdai:session-context', 'tdai:profile-memory', 'tdai:knowledge-tools']) {
+// 2026-12 排版对齐后的 5 段（§6 第 10 项，order 519–523 连号）。
+for (const n of ['tdai:preamble', 'tdai:session-context', 'tdai:user-l3', 'tdai:user-l2', 'tdai:knowledge-tools']) {
   assert.ok(sectionNames.includes(n), `应注册 section ${n}`)
 }
+assert.equal(sectionNames.length, 5, `应注册 5 个 system section，实际：${sectionNames.join(',')}`)
 
 // slash 命令
 const commandNames = registered.commands.map((c) => c.name)

@@ -54,6 +54,10 @@ const BASE = {
   subagentInjectionEnabled: false, subagentCaptureEnabled: false,
   serviceId: 'svc', teamId: 't', agentId: 'a', userId: 'u', taskId: undefined,
   recallLimit: 5, recallTimeoutMs: 3000,
+  // 这个文件验的是子会话 / 父会话的**能力面**，不是 L2 排序，所以固定走逃生舱
+  // （l2Ranking=false → L2 住 system 段：父会话有、子会话没，断言最直接）。
+  // 相关性召回不走 section，在 test/recall.test.mjs 5e 单独验。
+  l2Ranking: false,
 }
 
 const FULL_FACETS = { identity: true, memory: true, skills: true, knowledge: true }
@@ -104,9 +108,11 @@ const FULL_FACETS = { identity: true, memory: true, skills: true, knowledge: tru
   let ensureCalls = 0
   let asset = {
     identity: {},
-    agentDetail: { id: 'a', name: 'Coder', description: 'd', prompt: 'p' },
+    // 身份块只读 rolePrompt / rulesPrompt（[Agent] 已删）：给非空值，父会话才有块可注入。
+    agentDetail: { id: 'a', name: 'Coder', description: 'd', prompt: 'p', rolePrompt: 'TDAI ROLE', rulesPrompt: 'TDAI RULES' },
     taskDetail: null,
-    profiles: [{ ctx: { agentId: 'a', agentName: 'Coder', isSelf: true }, l3: { content: 'persona' }, l2Entries: [{ path: 'p.md', summary: 's' }] }],
+    // profiles 不再带 ctx（单一 tdai agent，§4.9）。
+    profiles: [{ l3: { content: 'persona' }, l2Entries: [{ path: 'p.md', summary: 's' }] }],
     skills: { listing: '- sk1: one' },
     // SessionAssets 每次成功加载盖的戳；知识 skill 的换新闸门用它
     loadedAt: 100,
@@ -136,8 +142,10 @@ const FULL_FACETS = { identity: true, memory: true, skills: true, knowledge: tru
     const assembly = {
       sections: [
         { name: 'harness:identity', text: 'You are an AI agent.' },
+        { name: 'tdai:preamble', text: '' },
         { name: 'tdai:session-context', text: '' },
-        { name: 'tdai:profile-memory', text: '' },
+        { name: 'tdai:user-l3', text: '' },
+        { name: 'tdai:user-l2', text: '' },
         { name: 'tdai:knowledge-tools', text: '' },
       ],
       contexts: [], tools: [], variables: {},
@@ -149,7 +157,7 @@ const FULL_FACETS = { identity: true, memory: true, skills: true, knowledge: tru
 
   // (a) 父会话：3 段都注入、知识 skill 注册、状态快照有内容、资产照常加载
   const parentResult = await assemble(PARENT)
-  for (const name of ['tdai:session-context', 'tdai:profile-memory', 'tdai:knowledge-tools']) {
+  for (const name of ['tdai:preamble', 'tdai:session-context', 'tdai:user-l3', 'tdai:user-l2', 'tdai:knowledge-tools']) {
     assert.ok(text(parentResult, name).length > 0, `父会话应注入 ${name}`)
   }
   assert.equal(skills.length, 1, '父会话应注册知识 skill')
@@ -174,11 +182,14 @@ const FULL_FACETS = { identity: true, memory: true, skills: true, knowledge: tru
   ensureCalls = 0
   ensurePolicies.length = 0
   const childResult = await assemble(CHILD)
-  for (const name of ['tdai:session-context', 'tdai:profile-memory']) {
+  for (const name of ['tdai:session-context', 'tdai:user-l3', 'tdai:user-l2']) {
     assert.equal(text(childResult, name), '', `子会话不应注入 ${name}`)
   }
-  assert.ok(text(childResult, 'tdai:knowledge-tools').includes('<knowledge_tools>'),
+  assert.ok(text(childResult, 'tdai:knowledge-tools').includes('<tdai_knowledge_tools>'),
     '子会话应注入知识路由（知识库与工具对子 agent 可用）')
+  // 子会话总纲里没有身份 / 记忆段落，但知识行与工具说明照常（§8 组合矩阵）
+  assert.ok(!text(childResult, 'tdai:preamble').includes('记忆分四层'), '子会话总纲无记忆段落')
+  assert.ok(text(childResult, 'tdai:preamble').includes('- `<tdai_knowledge_tools>`'), '子会话总纲保留知识行')
   assert.equal(text(childResult, 'harness:identity'), 'You are an AI agent.', '别人的段不许动')
   assert.equal(skills.length, 2, '子会话的知识资产刷新后，知识 skill 正文应更新')
   assert.ok(skills.at(-1).content.includes('k2'), '更新后的正文应含子会话新拿到的资源')
@@ -195,7 +206,7 @@ const FULL_FACETS = { identity: true, memory: true, skills: true, knowledge: tru
   cfg.subagentInjectionEnabled = true
   ensureCalls = 0
   const inherited = await assemble(CHILD)
-  assert.ok(text(inherited, 'tdai:profile-memory').includes('<tdai_profile_memory>'), '开关打开后子会话应注入')
+  assert.ok(text(inherited, 'tdai:user-l3').includes('<tdai_user_L3_core_memory>'), '开关打开后子会话应注入 L3')
   assert.equal(skills.length, 2, '知识 skill 按正文幂等：资产没变就不再重复注册')
   assert.ok(stateText(CHILD).includes('TDAI memory 状态'), '开关打开后子会话应有状态快照')
   assert.ok(ensureCalls > 0, '开关打开后子会话照常加载资产')
@@ -216,7 +227,7 @@ const FULL_FACETS = { identity: true, memory: true, skills: true, knowledge: tru
       config: cfg,
       assets: {
         warm: (_sessionId, policy) => { calls.warm += 1; calls.policy = policy; return Promise.resolve(null) },
-        peek: () => ({ ctxs: [] }),
+        peek: () => ({}),
       },
       client: {
         searchL1: async () => { calls.search += 1; return [{ id: '1', type: 'rule', content: 'remember X', score: 0.9 }] },

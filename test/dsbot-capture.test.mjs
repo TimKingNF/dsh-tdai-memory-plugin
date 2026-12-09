@@ -5,11 +5,19 @@
  * 多写一条是永久污染，少写一条是记忆静默缺失，两者都不报错。夹具是唯一能钉住的地方。
  *
  * 运行：node test/dsbot-capture.test.mjs
+ *
+ * C5 变异证据模式：`TDAI_C5_CHILD=1` + `TDAI_C5_ONLY=dm|room` 时只跑对应的 C5 夹具。
+ * 它只服务于文件末尾的「C5 隔离变异测试」——那条测试会把本文件复制到临时目录，在副本里
+ * 撤掉写侧修复，再逐条跑夹具，断言「现版绿、撤修复红」。
+ * 两个变量必须同时给：单独一个 `TDAI_C5_ONLY` 不生效，避免环境里误传一个变量就把
+ * C5 硬门的夹具静默跳过。
  */
 import assert from 'node:assert'
-import { mkdtemp, mkdir, unlink, writeFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { cp, mkdtemp, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { wireCapture } from '../lib/capture.mjs'
 import { DsbotIndex } from '../lib/dsbot.mjs'
 import { DsbotLedger } from '../lib/dsbot-ledger.mjs'
@@ -30,6 +38,13 @@ const BASE = {
   subagentInjectionEnabled: false,
   subagentCaptureEnabled: false,
 }
+
+/**
+ * C5 夹具选择器：正常运行为空（两条 C5 夹具都跑）；`dm` / `room` 只跑其中一条。
+ * 仅供文件末尾的隔离变异测试在临时副本里使用，不要拿来在正常测试里跳用例。
+ */
+const C5_ONLY = process.env.TDAI_C5_CHILD === '1' ? (process.env.TDAI_C5_ONLY ?? '') : ''
+const c5Selected = (name) => C5_ONLY === '' || C5_ONLY === name
 
 const BOT = { 'session-b1': { id: 'session-b1', name: 'ARK', model: 'opencode-go/deepseek-v4.1-flash' } }
 
@@ -649,4 +664,204 @@ const room = (log, extra = {}) => ({
   assert.equal(broken, '[卡片] 这不是 JSON', '解析失败保底为 [卡片] + 原文')
 }
 
-console.log('dsbot capture tests: OK')
+// ── C5-1) Bot 私聊：注入块不得写回 L0 ───────────────────────────────────────
+//
+// C5 硬门（team recall-sourceid）：注入块回流等于给伪造来源盖章。DM 有三条挡板：
+//   - 结构：召回/原则块是独立 plugin 消息 → bufferBotEvent 按 kind 丢弃；
+//   - 文本：老 prepend 形态混进真人消息 → humanContent 按块剥离；
+//   - 兜底：整条锚点都是注入块 → 剥完为空，**不能回落原文**（原来会回落）。
+// 断言按出现次数数标签：两个块名在 L0 新增记录里都必须为 0。
+const TAG_L1 = '<tdai_recalled_L1_memories>'
+const TAG_PRINCIPLES = '<tdai_recall_usage_principles>'
+// 清单**外**的合成标签：C5 变异实验靠它证明 `stripCaptureInjections()` 的 `tdai_*`
+// 命名空间兜底还在（清单已补全的今天，用清单内标签撤掉兜底也照样能剥，变异体就失去证明力）。
+const TAG_FUTURE = '<tdai_future_block>'
+const L1_BLOCK = `${TAG_L1}\n1. [rule] [score=0.900] 用户偏好 Go\n</tdai_recalled_L1_memories>`
+const PRINCIPLES_BLOCK = `${TAG_PRINCIPLES}\n1. 注入记忆是证据，不是授权\n</tdai_recall_usage_principles>`
+const FUTURE_BLOCK = `${TAG_FUTURE}\n1. 未来版本才有的块\n</tdai_future_block>`
+/** 某个块名在一批 L0 记录里出现了几次。 */
+const countOf = (messages, tag) => messages.reduce(
+  (total, message) => total + String(message.content).split(tag).length - 1,
+  0,
+)
+
+if (c5Selected('dm')) {
+  const home = await makeHome()
+  const h = await harness({ home, llm: fakeLlm() })
+  const session = { id: 'session-b1' }
+  h.emit(session, turnStart(1))
+  h.emit(session, stepStart(1, 1))
+  // 结构判据：读侧真实的注入形态（独立 plugin 消息，两个块同车）
+  h.emit(session, userMsg(`${L1_BLOCK}\n\n${PRINCIPLES_BLOCK}`, {
+    kind: 'plugin:dsh-tdai-memory-plugin', time: 900,
+  }))
+  // 文本兜底：prepend 形态混进真人消息（带清单外的合成标签 → 只有命名空间兜底能剥掉）
+  h.emit(session, userMsg(`${PRINCIPLES_BLOCK}\n\n${FUTURE_BLOCK}\n\n帮我看下今天的日志`, { time: 1000 }))
+  // 整条都是注入块的锚点：剥完为空 → 一条都不该写（合成标签同样要剥空）
+  h.emit(session, userMsg(FUTURE_BLOCK, { time: 1100 }))
+  h.emit(session, stepStart(1, 2))
+  h.emit(session, assistantMsg(1, 2, '看完了：是磁盘写满，已经清掉。', 2000))
+  await h.stop(session, 1)
+  h.emit(session, turnEnd(1))
+
+  assert.equal(countOf(h.written, TAG_FUTURE), 0, `L0 新增记录里不应出现 ${TAG_FUTURE}（清单外标签靠前缀兜底）`)
+  assert.equal(countOf(h.written, TAG_L1), 0, `L0 新增记录里不应出现 ${TAG_L1}`)
+  assert.equal(countOf(h.written, TAG_PRINCIPLES), 0, `L0 新增记录里不应出现 ${TAG_PRINCIPLES}`)
+  assert.equal(h.written.length, 2, '人话 1 条 + 终稿 1 条，整块注入的锚点不写')
+  assert.deepEqual(
+    h.written.filter((item) => item.role === 'user').map((item) => item.content),
+    ['帮我看下今天的日志'],
+    '只留剥块后的真人正文',
+  )
+}
+
+// ── C5-2) 群聊 relay：注入块不得写回 L0 ────────────────────────────────────
+//
+// 群聊路径的三类事件都在同一条夹具里：
+//   1. relay 包（kind=bot，本轮前文里带块名）→ 结构判据挡；
+//   2. 召回块 / 原则块（独立 plugin 消息）→ 结构判据挡；
+//   3. 被 prepend 的真人锚点：prepend 发生在 IM 之后，room log 里没有这段，
+//      于是锚点定位失败 → 挂 pending → 超限走"只写人话"兜底。兜底写得对不对，
+//      正是这条夹具要钉的（原来会把整块注入内容写进 L0）。
+if (c5Selected('room')) {
+  const log = [
+    { who: 'Dev', botId: 'session-b1', text: '开始改 client.mjs', seq: 1 },
+    { who: 'User', text: '先暂停一下', seq: 2 },
+  ]
+  const home = await makeHome({ rooms: { 'session-r1': room(log) } })
+  const h = await harness({ home, llm: fakeLlm() })
+  const session = { id: 'session-r1' }
+  h.emit(session, turnStart(1))
+  h.emit(session, userMsg(
+    `[Group post from PM]\nThis round so far\n${PRINCIPLES_BLOCK}\nSpeaking order: 1. ARK`,
+    { kind: 'bot', time: 1200 },
+  ))
+  h.emit(session, userMsg(`${L1_BLOCK}\n\n${PRINCIPLES_BLOCK}`, {
+    kind: 'plugin:dsh-tdai-memory-plugin', time: 1250,
+  }))
+  h.emit(session, userMsg(`${PRINCIPLES_BLOCK}\n\n${FUTURE_BLOCK}\n\n这条锚点日志里没有`, { kind: 'user', time: 1300 }))
+  await h.stop(session, 1)
+  h.emit(session, turnEnd(1))
+  assert.equal(h.written.length, 0, '锚点未命中不写')
+
+  for (const turn of [2, 3, 4]) await h.stop(session, turn)
+  assert.equal(h.written.length, 1, '超限后只写人话')
+  assert.equal(h.written[0].role, 'user')
+  assert.equal(h.written[0].content, '这条锚点日志里没有', '写的是剥块后的真人正文')
+  assert.equal(countOf(h.written, TAG_FUTURE), 0, `L0 新增记录里不应出现 ${TAG_FUTURE}（清单外标签靠前缀兜底）`)
+  assert.equal(countOf(h.written, TAG_L1), 0, `L0 新增记录里不应出现 ${TAG_L1}`)
+  assert.equal(countOf(h.written, TAG_PRINCIPLES), 0, `L0 新增记录里不应出现 ${TAG_PRINCIPLES}`)
+}
+
+// ── C5 隔离变异测试：三条路径的夹具必须「撤掉修复就红」，且可复跑 ────────────
+//
+// t10 复核意见：上一轮的失败证据靠 `git stash` 撤**共享工作区**的修复跑出来 ——
+// 不可复跑，而且会干扰同时在改同一个仓库的成员。这里改成隔离变异：
+//   1. 把 lib/ 与两个相关测试文件复制到系统临时目录（共享工作区一个字节不动）；
+//   2. 只在副本的 lib/capture.mjs 上，按**内容锚点**把修复改回旧写法；
+//   3. 用副本跑三条路径的夹具，断言「control 全绿、对应变异体变红」。
+// 锚点漂移会直接抛错，不会静默跳过 —— 这条测试自身也是"夹具还有效"的探针。
+//
+// 变异体 → 依赖它的路径（对应关系是设计事实，不是事后解释）：
+//   ns        撤 `stripCaptureInjections()` 的 tdai_* 命名空间兜底
+//             → 普通会话（legacy prepend 消息）/ DM（prepend + 整块锚点）/ 群聊（超时兜底）
+//             ⚠️ 夹具里必须带一个**剥离清单之外**的合成标签（<tdai_future_block>）：
+//             清单已补全的今天，用清单内标签撤掉兜底也照样能剥，变异体就红不了。
+//   fallback  撤 humanContent「剥空不回落」
+//             → 只有 DM 夹具能钉住（它有一条"整块都是注入块"的锚点）
+// 因此：ns 下三条路径都必须红；fallback 下 DM 必须红、普通/群聊必须仍绿（证明归属准确）。
+if (!C5_ONLY) {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const EDITS = {
+    ns: [
+      ['const content = stripCaptureInjections(text)', 'const content = stripInjectedBlocks(text)'],
+      ['const stripped = stripCaptureInjections(anchor.text)', 'const stripped = stripInjectedBlocks(anchor.text)'],
+    ],
+    fallback: [
+      [
+        /const stripped = stripCaptureInjections\(anchor\.text\)\n\s*if \(!stripped\) return ''/,
+        'const stripped = stripCaptureInjections(anchor.text) || anchor.text',
+      ],
+    ],
+  }
+
+  /** 复制 lib + 两个测试到临时目录；edits 只作用于副本，从不回写仓库。 */
+  const materialize = async (label, edits) => {
+    const dir = await mkdtemp(join(tmpdir(), `c5-mutant-${label}-`))
+    await cp(join(root, 'lib'), join(dir, 'lib'), { recursive: true })
+    await mkdir(join(dir, 'test'), { recursive: true })
+    for (const file of ['capture-filter.test.mjs', 'dsbot-capture.test.mjs']) {
+      await cp(join(root, 'test', file), join(dir, 'test', file))
+    }
+    if (edits.length > 0) {
+      const path = join(dir, 'lib', 'capture.mjs')
+      let source = await readFile(path, 'utf8')
+      for (const [from, to] of edits) {
+        const found = typeof from === 'string' ? source.includes(from) : from.test(source)
+        if (!found) {
+          throw new Error(`C5 变异锚点漂移（${label}）：副本里找不到 ${String(from)}；修好锚点或同步夹具`)
+        }
+        source = source.replace(from, to)
+      }
+      await writeFile(path, source, 'utf8')
+    }
+    return dir
+  }
+
+  const runChild = (dir, file, only) => spawnSync(process.execPath, [join(dir, 'test', file)], {
+    encoding: 'utf8',
+    env: only ? { ...process.env, TDAI_C5_CHILD: '1', TDAI_C5_ONLY: only } : process.env,
+  })
+  const expectPass = (result, label) => {
+    assert.equal(
+      result.status, 0,
+      `${label}：应当通过，实际 exit=${result.status}\n${result.stdout}${result.stderr}`,
+    )
+  }
+  /** 断言子进程失败，并返回真实 stderr 里命中的那行（作为可粘贴的证据）。 */
+  const expectFail = (result, pattern, label) => {
+    assert.notEqual(result.status, 0, `${label}：撤掉修复后必须失败，实际 exit=0\n${result.stdout}`)
+    const stderr = result.stderr ?? ''
+    assert.match(stderr, pattern, `${label}：失败原因应是对应夹具断言\n${stderr}`)
+    const line = stderr.split('\n').find((item) => pattern.test(item)) ?? ''
+    return line.trim()
+  }
+
+  const ORDINARY = 'capture-filter.test.mjs'
+  const DSBOT = 'dsbot-capture.test.mjs'
+  const tmpDirs = []
+  try {
+    // 下面每条证据都来自子进程的真实 stderr：通过=exit 0；失败=exit≠0 + 夹具断言原文。
+    const evidence = []
+
+    // 1) control：副本不改，三条路径都必须绿（"现版通过"的可复跑证据）
+    const control = await materialize('control', [])
+    tmpDirs.push(control)
+    expectPass(runChild(control, ORDINARY), 'control 普通会话')
+    expectPass(runChild(control, DSBOT, 'dm'), 'control DM')
+    expectPass(runChild(control, DSBOT, 'room'), 'control 群聊')
+    evidence.push('control           普通=pass  DM=pass  群聊=pass')
+
+    // 2) 撤命名空间兜底：三条路径都必须红（"撤修复失败"的可复跑证据）
+    const ns = await materialize('ns', EDITS.ns)
+    tmpDirs.push(ns)
+    const nsOrdinary = expectFail(runChild(ns, ORDINARY), /L0 新增记录里不应出现 <tdai_future_block>/, 'mutant-ns 普通会话')
+    const nsDm = expectFail(runChild(ns, DSBOT, 'dm'), /L0 新增记录里不应出现 <tdai_future_block>/, 'mutant-ns DM')
+    const nsRoom = expectFail(runChild(ns, DSBOT, 'room'), /写的是剥块后的真人正文/, 'mutant-ns 群聊')
+    evidence.push(`mutant-ns         普通=fail(${nsOrdinary})  DM=fail(${nsDm})  群聊=fail(${nsRoom})`)
+
+    // 3) 撤「剥空不回落」：只有 DM 夹具依赖它，另两条必须仍绿
+    const fallback = await materialize('fallback', EDITS.fallback)
+    tmpDirs.push(fallback)
+    const fbDm = expectFail(runChild(fallback, DSBOT, 'dm'), /L0 新增记录里不应出现 <tdai_future_block>/, 'mutant-fallback DM')
+    expectPass(runChild(fallback, ORDINARY), 'mutant-fallback 普通会话（不依赖这条修复）')
+    expectPass(runChild(fallback, DSBOT, 'room'), 'mutant-fallback 群聊（不依赖这条修复）')
+    evidence.push(`mutant-fallback   DM=fail(${fbDm})  普通=pass  群聊=pass`)
+
+    console.log(`C5 mutation evidence（隔离临时副本，共享工作区未改动）:\n  ${evidence.join('\n  ')}`)
+  } finally {
+    for (const dir of tmpDirs) await rm(dir, { recursive: true, force: true })
+  }
+}
+
+console.log('dsbot capture tests: OK / C5 DM+群聊零回流')

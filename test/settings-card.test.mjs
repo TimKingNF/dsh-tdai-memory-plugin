@@ -59,7 +59,7 @@ for (const key of cardKeys) {
 }
 // 反向：schema 里剩下的字段是**有意只走 env** 的，列出来防止有人误删了面板入口
 // （apiKeyEnv 是"密钥所在的环境变量名"，属于部署期配置，不该让用户往面板里填）
-const PANEL_LESS_BY_DESIGN = ['apiKeyEnv', 'l2Limit', 'timeoutMs', 'recallTimeoutMs', 'assetLoadBudgetMs', 'assetRetryCooldownMs']
+const PANEL_LESS_BY_DESIGN = ['apiKeyEnv', 'l2Ranking', 'l2BlockBudgetChars', 'l2MinRatio', 'timeoutMs', 'recallTimeoutMs', 'assetLoadBudgetMs', 'assetRetryCooldownMs']
 for (const key of SCHEMA_KEYS) {
   if (PANEL_LESS_BY_DESIGN.includes(key)) continue
   assert.ok(cardKeys.includes(key), `schema 字段 "${key}" 在面板里没有入口，也不在 PANEL_LESS_BY_DESIGN 白名单里`)
@@ -198,6 +198,22 @@ assert.equal(
   assert.deepEqual(card.buildSaveOps({ botContextMessages: '' }, ['botContextMessages']).ops, [
     { op: 'unset', path: ['botContextMessages'] },
   ], '留空 = 回落 schema 默认 5')
+}
+
+// ── 3c) C7 的开关：卡片默认值必须与 schema 默认值一致 ──────────────────────
+//
+// 这是"面板改了不落 config"的静默失效点：卡片与 schema 的默认值不一致时，
+// 用户看到的是一个值、实际生效的是另一个值。两边默认必须相等。
+//
+// C3（recallPerSourceMax）已于 2026-12-06 全量取证后移除，见 test/recall.test.mjs 的 20) 注释。
+{
+  const principles = toggles.find((t) => t.key === 'recallPrinciplesEnabled')
+  assert.ok(principles, '卡片应声明 recallPrinciplesEnabled 开关（C7 单变量开关）')
+  assert.equal(principles.defaultOff, true, 'C7 开关默认必须是关（默认开就没法做单变量 A/B）')
+  assert.deepEqual(principles.dimmedBy, ['recallEnabled'], '「L1 自动召回」关掉时原则段开关应置灰')
+  assert.equal(card.boolOn(liveValue(schema({}).recallPrinciplesEnabled), true), false, 'schema 默认也必须是 false')
+  assert.equal(card.boolOn(liveValue(schema({ recallPrinciplesEnabled: 'true' }).recallPrinciplesEnabled), false), true,
+    'env 字符串 "true" 必须算开（组合层只有字符串）')
 }
 
 // ── 4) 保存归一化：空串回落 / 数值转 number / 越界收敛 / 非法值拦下 ──────────

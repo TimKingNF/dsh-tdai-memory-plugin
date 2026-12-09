@@ -5,8 +5,9 @@
  *
  *   enabled             读侧总开关：控制「L1 召回 + 上下文注入 + 只读工具」，
  *                       false 时这三类全部关闭（还要叠加 identityComplete）
- *     ├─ recallEnabled  L1 自动召回（agent/pre-step 注入 <tdai_recalled_l1_memories>）
- *     │    └─ recallLimit  自有 + 借入合并后的条数上限
+ *     ├─ recallEnabled  L1 自动召回（agent/pre-step 注入 <tdai_recalled_L1_memories>）
+ *     │    ├─ recallLimit         单 agent 的条数上限
+ *     │    └─ recallPrinciplesEnabled  八条「怎么读这批记忆」的原则段（默认关）
  *     ├─ skillsEnabled  云端 skill **按需召回**（agent/pre-step 注入
  *     │                 <tdai_recalled_skills>，与本轮问题一起检索、命中才注入）。
  *     │                 2026-10 改版：不再在 system 里常驻 skill 目录（见 CHANGELOG）。
@@ -14,10 +15,11 @@
  *     │    └─ skillRecallMinScore  分数闸门，0 = 不设阈值（交给 core 的 BM25 判定）
  *     └─ injectionEnabled  system prompt 注入总闸，只管下面的注入段，
  *                          不影响 L1 召回与 skill 召回（两者都在消息尾部）
- *          ├─ sessionContextEnabled
- *          │    └─ agentPromptEnabled     TDAI agent 的角色 / 规则 prompt（写进该块的
- *          │         │                    [Role] / [Rules]）+ persona 槽的英文指引句
- *          │         └─ agentPromptKeepBase  persona 槽要不要保留 DSH 原 persona 行
+ *          ├─ sessionContextEnabled      TDAI agent 的角色 / 规则 prompt（写进该块的
+ *          │    │                         [Your Role] / [Your Rules]）+ persona 槽的英文指引句
+ *          │    └─ agentPromptKeepBase  persona 槽要不要保留 DSH 原 persona 行
+ *          │                            （2026-12：块里不再装 [Agent] 与 [Task]，原先的子开关
+ *          │                             agentPromptEnabled 已删除 —— 它与块同生共死）
  *          ├─ profileMemoryEnabled
  *          └─ knowledgeEnabled
  *
@@ -120,6 +122,18 @@ function numOptZero(value, dflt) {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : dflt
 }
 
+/**
+ * 0–1 的小数阈值（允许 0 = 关闸）。
+ *
+ * 不能复用 `numOpt`：它 `Math.floor`，0.1 会被抹成 0，闸门静默失效。
+ */
+function ratioOpt(value, dflt) {
+  const raw = liveValue(value)
+  if (raw === undefined || raw === null || raw === '') return dflt
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? Math.min(1, n) : dflt
+}
+
 export function str(value) {
   const raw = liveValue(value)
   const text = typeof raw === 'string' ? raw.trim() : ''
@@ -205,7 +219,7 @@ export function workspaceBindingFor(cfg, cwd) {
  * 会话级有效配置：默认身份 + 命中的工作区覆盖。
  *
  * 只覆盖 `teamId` / `agentId` 两个字段（用户维度仍共用同一个人，serviceId / userId /
- * userKey / taskId 保持默认）。规则里某一项为空 → 该项回落默认值，因此可以只覆盖
+ * userKey 保持默认）。规则里某一项为空 → 该项回落默认值，因此可以只覆盖
  * agent、把 team 留给默认，也可以两个都换。
  *
  * @returns {{ cfg: object, rule: object | undefined }} cfg 恒为对象；rule 为命中的规则。
@@ -231,25 +245,23 @@ export function resolveConfig(config = {}) {
     taskWriteEnabled: boolOpt(config.taskWriteEnabled, false),
     recallEnabled: boolOpt(config.recallEnabled, true),
     injectionEnabled: boolOpt(config.injectionEnabled, true),
-    sessionContextEnabled: boolOpt(config.sessionContextEnabled, true),
-
     /**
-     * TDAI agent 自己的「角色定位 prompt + 规则固定 prompt」（MemoryCore 的 agent meta）。
+     * `<tdai_agent_session_context>` 块：TDAI agent 的「角色定位 prompt」+「规则固定 prompt」
+     * 写进 `[Your Role]` / `[Your Rules]`，persona 槽换成一句英文指引。
      *
-     * 这两个 prompt 存在 `metadata_json.ui.role_prompt` / `ui.rules_prompt` 里，
+     * 两个 prompt 存在 `metadata_json.ui.role_prompt` / `ui.rules_prompt` 里，
      * 服务端另把二者按 `[role, rules].filter(Boolean).join('\n\n')` 合并进 `prompt` 字段
      * （拆分口径见 MemoryCore `src/metadata/service/metadata-service.ts` 与 MemoryPanel
      * `AgentEditDialog.tsx`；合并后的 `prompt` 才是"运行时完整文本"）。
-     * 注入方式（2026-10 改版，模板经用户确认）：
-     *   - `[Role]` / `[Rules]` 两段正文写进 `<session_context>`（跟在 `[Agent]` 后面，
-     *     见 lib/prompts.mjs 的 renderSessionContext）；
-     *   - persona 槽（`deployment:persona-prefix`，order 0）只放**一句英文指引**
-     *     （`SESSION_CONTEXT_POINTER`），告诉模型身份 / 角色 / 规则在下面的块里、回答时按它来。
      *
-     * 归属**身份面**（policy.identity）；因为两段正文本就住在会话上下文块里，
-     * 所以它**挂在 `sessionContextEnabled` 之下**（块关掉 → 标签与指引句一起消失）。
+     * 2026-12：块里**只装这两段**（不再装 `[Agent]` 身份小块与 `[Task]`），所以「块」与
+     * 「角色 / 规则」是同生共死的一件事：开 = 块 + 两段 + persona 指引句，关 = 三者一起消失。
+     * 原先单独的 `agentPromptEnabled` 已删除；旧配置里残留的键会被忽略（schemastery 的
+     * object 保留未知键，但已没有读者）。
+     *
+     * 归属**身份面**（policy.identity）。
      */
-    agentPromptEnabled: boolOpt(config.agentPromptEnabled, true),
+    sessionContextEnabled: boolOpt(config.sessionContextEnabled, true),
     /**
      * persona 槽要不要保留 DSH 原来那句 persona（默认**关** = 替换）。
      *
@@ -354,7 +366,7 @@ export function resolveConfig(config = {}) {
     teamId: str(config.teamId),
     agentId: str(config.agentId),
     userId: str(config.userId),
-    /** x-tdai-user-key：meta 面（agent/task 详情、借入资产解析）需要；缺省时这些能力降级。 */
+    /** x-tdai-user-key：meta 面（agent/task 详情、知识资源等 meta 资产）需要；缺省时这些能力降级。 */
     userKey: str(config.userKey),
     /**
      * 知识服务地址改写（可选，**只改 origin**）。
@@ -366,11 +378,46 @@ export function resolveConfig(config = {}) {
      * **path 原样保留**，所以服务端换前缀也不用改配置。
      */
     knowledgeEndpoint: str(config.knowledgeEndpoint),
-    /** 可选：session_context 的 [Task] 段 + 回流/召回的 task_id 归属。 */
-    taskId: str(config.taskId),
 
     recallLimit: numOpt(config.recallLimit, 5),
+    /**
+     * C7 · 八条手写「怎么读这批召回记忆」的原则段（`<tdai_recall_usage_principles>`）。
+     *
+     * 默认 **false**：它是本改造唯一需要 A/B 的变量，默认开就没法做单变量对照。
+     * 关着时提示词与改动前逐字节相同（除了 C2/C4 这两个无条件的改动）。
+     * 开着时块序：原则 → 召回 → skill，且原则段**不占** `RECALL_BUDGET_CHARS`（见
+     * lib/recall.mjs 的 budgetedRecalledL1：预算只量召回块）—— 两臂的记忆内容因此
+     * 逐字节相同，差异只有原则段。
+     */
+    recallPrinciplesEnabled: boolOpt(config.recallPrinciplesEnabled, false),
+    /**
+     * 本轮注入几条 L2 场景（BM25 选出的前 K 条；设置页可改）。
+     *
+     * 只管注入条数：候选永远全量拉（`/v3/scenario/ls` 不分页），再在客户端排序 ——
+     * 拉取阶段就切到 K 会把可能最相关的块提前丢掉（见 lib/assets.mjs）。
+     */
     l2Limit: numOpt(config.l2Limit, 3),
+    /**
+     * L2 相关性召回（BM25）总闸，**默认开**。
+     *
+     * `false` = 逃生舱：退回改造前的形态（`<tdai_recalled_L2_scene_index>` 住 system section、
+     * 按 `/v3/scenario/ls` 原始顺序取前 K 条）。出问题时可单行 patch 退回去，不必回滚代码。
+     * 唯一行为差异：摘要不再截 200 字符（见 lib/prompts.mjs 的 l2Row）。
+     */
+    l2Ranking: boolOpt(config.l2Ranking, true),
+    /**
+     * L2 块整块预算（字符），0 = 不限。
+     *
+     * 摘要不截断，所以单条可能很长（现状最长 8,530 字符）。超预算时**整条跳过**、
+     * 不切半句；分数第一名无条件保留（详见 lib/l2-recall.mjs）。
+     */
+    l2BlockBudgetChars: numOptZero(config.l2BlockBudgetChars, 6000),
+    /**
+     * 相对分差闸门：低于「最高分 × 此值」的命中丢弃，0 = 不闸。
+     *
+     * 为什么是相对值：BM25 原始分跨 query 不可比（查询越长分越高），绝对阈值无从定。
+     */
+    l2MinRatio: ratioOpt(config.l2MinRatio, 0.1),
     timeoutMs: numOpt(config.timeoutMs, 5000),
 
     /**
@@ -399,6 +446,5 @@ export function baseIdentity(cfg) {
     team_id: cfg.teamId,
     agent_id: cfg.agentId,
     user_id: cfg.userId,
-    task_id: cfg.taskId,
   }
 }

@@ -1,8 +1,9 @@
 {
-  "tdai:session-context": 281,
-  "tdai:profile-memory": 4414,
-  "tdai:knowledge-tools": 307,
-  "(memory-tools-guide)": 342,
+  "tdai:preamble": 2266,
+  "tdai:session-context": 203,
+  "tdai:user-l3": 3081,
+  "tdai:user-l2": 361,
+  "tdai:knowledge-tools": 386,
   "toolSchema": {
     "perTool": {
       "tdai_memory_search": 901,
@@ -10,8 +11,8 @@
       "tdai_conversation_search": 743,
       "tdai_conversation_query": 599,
       "tdai_skill_search": 591,
-      "tdai_read_scene": 556,
-      "tdai_scenario_ls": 375,
+      "tdai_read_scene": 598,
+      "tdai_scenario_ls": 389,
       "tdai_skill_view": 567,
       "tdai_knowledge_tools": 459,
       "tdai_knowledge_call": 1038,
@@ -20,6 +21,6 @@
       "tdai_task_update": 554,
       "tdai_task_delete": 456
     },
-    "total": 9165
+    "total": 9221
   }
 }

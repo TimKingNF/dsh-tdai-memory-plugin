@@ -8,6 +8,12 @@
 > 下面所有数字都是在 **DSH `0.1.2-rc.1` + TencentDB-Agent-Memory `v2.0.1`** 上实测的，
 > 属于**当时的基线**（插件现已在 `0.1.7-rc.1` 上运行，但这些字节/token 数字没有在
 > `0.1.7-rc.1` 上复测）；换版本后请以 `node test/prompt-budget.test.mjs` 的输出为准。
+>
+> **2026-12 排版对齐（现行）**：块顺序、标签名与段表以
+> [prompt-layout-alignment.zh-CN.md](prompt-layout-alignment.zh-CN.md) 为准。本文中出现的
+> `<session_context>` / `<tdai_profile_memory>` / `<memory-tools-guide>` / `<knowledge_tools>` 是**当时的名称**；
+> 现行名称（`<tdai_agent_session_context>` / `<tdai_user_L3_core_memory>` / `<tdai_recalled_L2_scene_index>` /
+> `<tdai_knowledge_tools>`）见该文档 §5 对照表。本文其余内容（含字节数与 A/B 结论）保留为历史记录，不改写。
 
 ---
 
@@ -459,4 +465,5 @@ npm test               # 14 处 node --check + 17 个测试文件 + 1 次密钥�
 | `test/prompt-budget.test.mjs` | 提示词字节数的硬上界与软基线 |
 | `test/section-registry.test.mjs` | order 分带与 DSH 保留 order 的对照 |
 | `docs/prompt-injection-redesign.md` | 施工图：决策记录、引用出处、分期计划 |
+| `docs/prompt-layout-alignment.zh-CN.md` | 2026-12 排版对齐与单一 agent 化的改造记录：块顺序、标签名、段表以它为准 |
 | `CHANGELOG.md` | 每个版本改了哪些字节、为什么 |

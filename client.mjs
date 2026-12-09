@@ -320,7 +320,7 @@ export class GatewayClient {
 
   /**
    * L1 召回的严格通道（工具层用）：`{ ok, data|error }`，不抛。
-   * ctx = { teamId, userId, agentId }（自有或借入 agent）。
+   * ctx = { teamId, userId, agentId }（单 agent：由 identityForWorkspace 解析）。
    */
   async attemptSearchL1(ctx, query, { sessionId, taskId, limit, signal } = {}, signalArg) {
     if (!query || !query.trim()) return { ok: true, data: [] }
@@ -643,7 +643,7 @@ export class GatewayClient {
 
   /**
    * agent 固定资产列表（分页聚合，停止条件对齐 proxy meta/client.ts）。
-   * assetTypes 非空时加服务端过滤（借入 chat_memory / knowledge 两路复用）。
+   * assetTypes 非空时加服务端过滤（知识资源等 meta 资产共用这一路）。
    */
   async metaAgentFixedAssets(agentId, assetTypes) {
     if (!agentId || !this.userKey) return null

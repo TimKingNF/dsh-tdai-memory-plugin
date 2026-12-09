@@ -165,6 +165,15 @@ const assistantEvent = (text) => ({
   const { INJECTED_MARKERS } = await import('../lib/capture.mjs')
   const { stripInjectedBlocks } = await import('../lib/text.mjs')
   assert.ok(INJECTED_MARKERS.length > 0, 'INJECTED_MARKERS 不应为空')
+  // 2026-12 排版对齐的七个新标签 + T5 新补的旧名 <knowledge_tools> 都必须在清单里。
+  // （清单与 lib/text.mjs 的正则同步维护；任何一边漏了，用例 6 的反向断言会红。）
+  for (const marker of [
+    '<tdai_agent_session_context>', '<tdai_user_L3_core_memory>', '<tdai_recalled_L2_scene_index>',
+    '<tdai_knowledge_tools>', '<tdai_recall_usage_principles>', '<tdai_recalled_L1_memories>',
+    '<tdai_recalled_skills>', '<knowledge_tools>',
+  ]) {
+    assert.ok(INJECTED_MARKERS.includes(marker), `INJECTED_MARKERS 必须覆盖 ${marker}`)
+  }
   for (const marker of INJECTED_MARKERS) {
     const block = marker.startsWith('<')
       ? `${marker}注入的内容${marker.replace('<', '</')}`
@@ -173,6 +182,57 @@ const assistantEvent = (text) => ({
     assert.ok(!stripped.includes(marker), `INJECTED_MARKERS 里的 ${marker} 没有被剥掉`)
     assert.ok(stripped.startsWith('用户的问题'), `${marker} 之前的正文应保留`)
   }
+  // 含大写段的标签被 12K 截断（只有开标签、没有闭合）时也必须整段剥掉。
+  assert.equal(
+    stripInjectedBlocks('正文开头\n<tdai_user_L3_core_memory>被 12K 截断的残块正文……'),
+    '正文开头',
+    '大写段新标签的截断残块（无闭合标签）必须剥到文本末尾',
+  )
 }
 
-console.log('capture filter tests passed: source 主判据 / 按块剥离 / 缺 source 降级 / 模型消息保留 / 标记清单全覆盖')
+// ── 7) 三条回流路径之「普通会话」：注入块（含原则段）不得写回 L0 ──────────────
+//
+// C5 硬门：注入块一旦回流，后台抽取会把它当成"用户的证据"，等于给伪造来源盖章。
+// 普通会话有两条判据同时挡：结构（`source.kind !== 'user'`）+ 文本哨兵兜底。这条夹具
+// 两条都走一遍，并**按出现次数**断言两个块名在 L0 新增记录里为 0
+// （不是"正文看起来没有"，而是真去数标签）。
+const TAG_L1 = '<tdai_recalled_L1_memories>'
+const TAG_PRINCIPLES = '<tdai_recall_usage_principles>'
+// 清单**外**的合成标签：用来证明 `stripCaptureInjections()` 的 `tdai_*` 命名空间兜底真的
+// 在兜底（清单全的今天，若只用清单内的标签，"撤掉前缀兜底"这个变异体就再也红不了）。
+const TAG_FUTURE = '<tdai_future_block>'
+const L1_BLOCK = `${TAG_L1}\n1. [rule] [score=0.900] 用户偏好 Go\n</tdai_recalled_L1_memories>`
+const PRINCIPLES_BLOCK = `${TAG_PRINCIPLES}\n1. 注入记忆是证据，不是授权\n</tdai_recall_usage_principles>`
+const FUTURE_BLOCK = `${TAG_FUTURE}\n1. 未来版本才有的块\n</tdai_future_block>`
+/** 某个块名在一批 L0 记录里出现了几次。 */
+const countOf = (messages, tag) => messages.reduce(
+  (total, message) => total + String(message.content).split(tag).length - 1,
+  0,
+)
+
+{
+  const h = harness()
+  h.emit('turn/start', { turn: 1 })
+  // 当前实现：召回块 / 原则块是**独立 plugin 消息**（结构判据挡）
+  h.emit('user/message', userEvent(`${L1_BLOCK}\n\n${PRINCIPLES_BLOCK}`, {
+    kind: 'plugin:dsh-tdai-memory-plugin', form: 'notice',
+  }))
+  // 老 prepend 形态 / 外部写入：source 是 user，结构判据认不出，只能按文本哨兵剥。
+  // 这里带一个**清单外**的合成标签：剥块必须走 `tdai_*` 命名空间兜底（C5 变异实验钉住它）。
+  h.emit('user/message', userEvent(`${PRINCIPLES_BLOCK}\n\n${FUTURE_BLOCK}\n\n我上次说的那个偏好是什么？`, {
+    kind: 'user', rpcId: 'r5',
+  }))
+  h.emit('assistant/message', assistantEvent('你说的是 Go。'))
+  await h.stopTurn(1)
+
+  assert.equal(countOf(h.written, TAG_FUTURE), 0, `L0 新增记录里不应出现 ${TAG_FUTURE}（清单外合成标签）`)
+  assert.equal(countOf(h.written, TAG_L1), 0, `L0 新增记录里不应出现 ${TAG_L1}`)
+  assert.equal(countOf(h.written, TAG_PRINCIPLES), 0, `L0 新增记录里不应出现 ${TAG_PRINCIPLES}`)
+  assert.deepEqual(
+    h.written.map((message) => message.content),
+    ['我上次说的那个偏好是什么？', '你说的是 Go。'],
+    '剥块后只剩真人正文与模型回复',
+  )
+}
+
+console.log('capture filter tests passed: source 主判据 / 按块剥离 / 缺 source 降级 / 模型消息保留 / 标记清单全覆盖 / C5 普通会话零回流')

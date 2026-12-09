@@ -18,11 +18,11 @@
  *
  *   读侧总开关 enabled
  *     ├─ L1 自动召回 recallEnabled（recallLimit）
+ *     ├─ L2 场景相关性召回（l2Limit；无独立开关，跟 profileMemoryEnabled 与 l2Ranking）
  *     ├─ 云端 skill 召回 skillsEnabled（skillRecallLimit / skillRecallMinScore）
  *     ├─ System prompt 注入 injectionEnabled
- *     │    ├─ sessionContextEnabled
- *     │    │    └─ agentPromptEnabled
- *     │    │         └─ agentPromptKeepBase
+ *     │    ├─ sessionContextEnabled（块 = [Your Role] + [Your Rules]）
+ *     │    │    └─ agentPromptKeepBase
  *     │    ├─ profileMemoryEnabled
  *     │    └─ knowledgeEnabled
  *     └─ 只读工具（无独立开关）
@@ -67,6 +67,19 @@ const RECALL_TOGGLE = {
   label: 'L1 自动召回',
   hint: '每轮按你的输入检索相关记忆，作为独立消息插入本轮',
 }
+/**
+ * C7 的 A/B 变量：八条手写原则段（`<tdai_recall_usage_principles>`）。
+ *
+ * 默认关，因为“多一段约定能不能改善读法”本身就是待验证的假设；开着时它在召回块
+ * **之前**，且**不占** 4000 字符预算（两臂记忆内容逐字节相同）。
+ */
+const RECALL_PRINCIPLES_TOGGLE = {
+  key: 'recallPrinciplesEnabled',
+  label: '召回原则段（八条）',
+  hint: '默认关：在召回块之前插八条「怎么读这批记忆」的约定；不占 4000 字符预算，只约束读法、不改本轮任务',
+  defaultOff: true,
+  dimmedBy: ['recallEnabled'],
+}
 const SKILL_RECALL_TOGGLE = {
   key: 'skillsEnabled',
   label: '云端 skill 召回',
@@ -82,12 +95,10 @@ const READ_DIM_REASON = '「读侧总开关」已关闭，此项暂不生效'
 const RECALL_DIM_REASON = '「L1 自动召回」已关闭，此项暂不生效'
 const SKILL_RECALL_DIM_REASON = '「云端 skill 召回」已关闭，此项暂不生效'
 const INJECT_DIM_REASON = '「System prompt 注入」总闸已关闭，此项暂不生效'
-const AGENT_PROMPT_DIM_REASON = '「Agent 角色 / 规则 prompt」已关闭，此项暂不生效'
-const SESSION_CONTEXT_DIM_REASON = '「会话上下文（Agent / Task）」已关闭，此项暂不生效'
+const SESSION_CONTEXT_DIM_REASON = '「会话上下文（角色 / 规则）」已关闭，此项暂不生效'
 
 const DEP_DIM_REASON: Record<string, string> = {
   sessionContextEnabled: SESSION_CONTEXT_DIM_REASON,
-  agentPromptEnabled: AGENT_PROMPT_DIM_REASON,
 }
 
 /**
@@ -97,21 +108,15 @@ const DEP_DIM_REASON: Record<string, string> = {
 const INJECT_TOGGLES = [
   {
     key: 'sessionContextEnabled',
-    label: '会话上下文（Agent / Task）',
-    hint: '把当前 agent / task 的身份写进 <session_context> 块',
-  },
-  {
-    key: 'agentPromptEnabled',
-    label: 'Agent 角色 / 规则 prompt',
-    hint: '把「角色定位 prompt」+「规则固定 prompt」写进 [Role] / [Rules]，并在 persona 槽放一句英文指引',
-    dimmedBy: ['sessionContextEnabled'],
+    label: '会话上下文（角色 / 规则）',
+    hint: '把「角色定位 prompt」+「规则固定 prompt」写进 <tdai_agent_session_context> 块（[Your Role] / [Your Rules]），并在 persona 槽放一句英文指引',
   },
   {
     key: 'agentPromptKeepBase',
     label: '保留原 persona 行',
     hint: '默认关：persona 槽只放那句英文指引。打开则先保留 DSH 原 persona 前缀，再接指引句',
     defaultOff: true,
-    dimmedBy: ['sessionContextEnabled', 'agentPromptEnabled'],
+    dimmedBy: ['sessionContextEnabled'],
   },
   {
     key: 'profileMemoryEnabled',
@@ -207,6 +212,7 @@ const WRITE_TOGGLES = [
 
 const NUMERIC_FIELDS: Record<string, { min: number; max: number; label: string; dflt: number; dimmedBy?: string[] }> = {
   recallLimit: { min: 1, max: 20, label: '单轮召回条数上限', dflt: 5 },
+  l2Limit: { min: 1, max: 20, label: 'L2 场景条数上限', dflt: 3 },
   skillRecallLimit: { min: 1, max: 10, label: 'skill 召回条数上限', dflt: 3 },
   skillRecallMinScore: { min: 0, max: 100, label: 'skill 召回分数下限', dflt: 4 },
   botContextMessages: {
@@ -232,9 +238,8 @@ const IDENTITY_FIELDS = [
   { key: 'teamId', label: '默认 Team ID' },
   { key: 'agentId', label: '默认 Agent ID' },
   { key: 'userId', label: 'User ID' },
-  { key: 'userKey', label: 'User Key（sk-mem-…）', hint: 'meta 面需要；缺省则借入与 session_context 降级', secret: true },
+  { key: 'userKey', label: 'User Key（sk-mem-…）', hint: 'meta 面需要；缺省则 agent 详情与知识资源降级', secret: true },
   { key: 'knowledgeEndpoint', label: '知识服务地址改写', placeholder: '如 http://127.0.0.1:8424', hint: '服务端返回容器内地址（host.docker.internal）时填宿主可达的 origin；留空则用服务端返回的地址' },
-  { key: 'taskId', label: 'Task ID（可选）' },
 ]
 
 /** 非身份文本框：不参与身份告警 / secret 脱敏。 */
@@ -260,6 +265,7 @@ export const CARD_FIELDS = {
   toggles: [
     READ_MASTER,
     RECALL_TOGGLE,
+    RECALL_PRINCIPLES_TOGGLE,
     SKILL_RECALL_TOGGLE,
     INJECT_MASTER,
     ...INJECT_TOGGLES,
@@ -836,7 +842,9 @@ function TdaiMemoryCard(props: CardProps) {
         <>
           {toggleRow(READ_MASTER, false, '')}
           {toggleRow(RECALL_TOGGLE, !readOn, READ_DIM_REASON)}
-          {numericRow('recallLimit', '条（自有 + 借入合并后的上限，1–20；实际还受 4000 字符预算约束）', !readOn || !recallOn, !readOn ? READ_DIM_REASON : RECALL_DIM_REASON)}
+          {numericRow('recallLimit', '条（单 agent 的上限，1–20；实际还受 4000 字符预算约束）', !readOn || !recallOn, !readOn ? READ_DIM_REASON : RECALL_DIM_REASON)}
+          {numericRow('l2Limit', '条（每轮按相关性从全部 L2 场景里选前 K 条，1–20）', !readOn, READ_DIM_REASON)}
+          {toggleRow(RECALL_PRINCIPLES_TOGGLE, !readOn || !recallOn, !readOn ? READ_DIM_REASON : RECALL_DIM_REASON)}
           {toggleRow(SKILL_RECALL_TOGGLE, !readOn, READ_DIM_REASON)}
           {numericRow('skillRecallLimit', '条（每轮最多注入几条命中，1–10）', !readOn || !skillOn, !readOn ? READ_DIM_REASON : SKILL_RECALL_DIM_REASON)}
           {numericRow('skillRecallMinScore', '分以下不注入（默认 4；0 = 关掉闸门）', !readOn || !skillOn, !readOn ? READ_DIM_REASON : SKILL_RECALL_DIM_REASON)}
