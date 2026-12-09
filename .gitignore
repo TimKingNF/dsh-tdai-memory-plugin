@@ -17,3 +17,10 @@ credentials.json
 # 真实 prompt 快照：本地产物，含会话内容与本机路径，不入库（`npm run snapshot:prompt` 之类
 # 的本地导出请写到 test/.tmp/）。历史上曾经入库过，已通过重写历史清除。
 test/prompt/prompt.md
+
+# 本地 A/B 数据包含私人记忆、身份和历史对话，不可入库
+test/eval/*.json
+test/eval/out/
+
+# DSH agent-teams 本地协作状态（team.json / inbox 是本地对话记录与私人记忆引用）
+.agent-teams/
