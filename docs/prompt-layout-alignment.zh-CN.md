@@ -11,8 +11,11 @@
 > **后续变更（2026-12-09 当日第二次收窄）**：块内 `[Task]` 已删，`agentPromptEnabled` 与 `taskId`
 > 两个配置项已下线（块里只剩角色 / 规则，与块同生共死）；总纲身份行与 persona 指引句也随之
 > 去掉「identity / 任务」的措辞。同日 L2 块标签又由 `<tdai_user_L2_scene_index>` 改为
-> `<tdai_recalled_L2_scene_index>`（本文已同步替换）。**本文逐字文本以 `lib/prompts.mjs` 与
-> CHANGELOG 的 Unreleased 条目为准。**
+> `<tdai_recalled_L2_scene_index>`（本文已同步替换）。同日 order 也重排：
+> `tdai:session-context` 从 520 挪到 **10300**（排在 `deployment:persona-suffix` 之后，system 最后一段），
+> 主段压实为 519–522；`tdai_recalled_L2_scene_index` 的 system 兜底 order 随之 522 → 521。
+> 另：召回块改为每轮**全局替换**（模型每轮只见 1 份）、并前置到真人消息之前。
+> **本文逐字文本以 `lib/prompts.mjs` 与 CHANGELOG 的 Unreleased 条目为准。**
 
 **状态：设计记录，尚未施工。** 施工按 §6 一次做完。
 

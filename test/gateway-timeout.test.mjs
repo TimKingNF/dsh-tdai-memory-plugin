@@ -138,8 +138,8 @@ function harness(runtime) {
 
     const result = await handler(payload, async () => enter())
     assert.equal(result.messages.length, 2, '应注入一条召回消息')
-    assert.deepEqual(result.messages[0], userMessage, '真人消息必须原样保留')
-    const injected = result.messages[1]
+    const injected = result.messages[0]
+    assert.deepEqual(result.messages[1], userMessage, '真人消息必须原样保留（召回块插在它之前）')
     assert.equal(injected.source.kind, SOURCE_KIND, 'v4 要求生产者自己的 kind（不能是 plugin）')
     assert.equal(injected.source.form, 'notice')
     assert.ok(injected.content[0].text.includes('remember X'), '真实 HTTP 命中的内容应进块')

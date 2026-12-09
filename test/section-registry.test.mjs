@@ -192,8 +192,12 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
   for (const s of sections.values()) {
     assert.ok(!DSH_RESERVED.has(s.order),
       `section "${s.name}" 占用了 DSH 保留 order ${s.order}（任何 SECTION_ORDERS 的值都不能用）`)
-    assert.ok(s.order >= 500 && s.order <= 599,
-      `section "${s.name}" order ${s.order} 越出插件分带 500–599`)
+    // 插件主段在 500–599；唯一例外是 tdai:session-context（2026-12-09 挪到 10300，
+    // 排在 persona-suffix 之后，成为 system prompt 最后一段）。
+    const inBand = s.order >= 500 && s.order <= 599
+    const isLateAnchor = s.name === 'tdai:session-context' && s.order === 10300
+    assert.ok(inBand || isLateAnchor,
+      `section "${s.name}" order ${s.order} 越出插件分带 500–599（唯一例外：tdai:session-context=10300）`)
     assert.ok(s.name.startsWith('tdai:'), `section "${s.name}" 应以 tdai: 开头`)
   }
 }
@@ -218,7 +222,8 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
 {
   const { sections } = fakeHost({ asset: sampleAsset })
   const actual = [...sections.values()].map((s) => [s.name, s.order])
-  // 段表抄本（docs/prompt-layout-alignment.zh-CN.md §6 第 10 项）：519–523 连号。
+  // 段表抄本（docs/prompt-layout-alignment.zh-CN.md §6 第 10 项）：主段 519–522 连号，
+  // session-context 例外在 10300（persona-suffix 10200 之后，system 最后一段）。
   const expected = [
     ['tdai:preamble', SECTION_ORDERS.preamble],
     ['tdai:session-context', SECTION_ORDERS.sessionContext],
@@ -227,18 +232,21 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
     ['tdai:knowledge-tools', SECTION_ORDERS.knowledgeTools],
   ]
   assert.deepEqual(
-    [SECTION_ORDERS.preamble, SECTION_ORDERS.sessionContext, SECTION_ORDERS.userL3, SECTION_ORDERS.userL2, SECTION_ORDERS.knowledgeTools],
-    [519, 520, 521, 522, 523],
-    'SECTION_ORDERS 必须是 519–523 连号',
+    [SECTION_ORDERS.preamble, SECTION_ORDERS.userL3, SECTION_ORDERS.userL2, SECTION_ORDERS.knowledgeTools],
+    [519, 520, 521, 522],
+    '主段必须是 519–522 连号（session-context 已单独挪到 10300）',
   )
+  assert.equal(SECTION_ORDERS.sessionContext, 10300, 'session-context 单独在 10300（persona-suffix 10200 之后）')
   assert.equal(SECTION_ORDERS.stateContext, 560, '状态快照走 context 通道，order 560')
   assert.deepEqual(actual, expected, '注册结果必须与 SECTION_ORDERS 表一致')
 
   const orders = actual.map(([, o]) => o)
   assert.equal(new Set(orders).size, orders.length, `插件内部 order 必须唯一，当前：${orders.join(',')}`)
-  for (let i = 1; i < orders.length; i++) {
-    assert.equal(orders[i] - orders[i - 1], 1,
-      `order 必须连号，但 ${orders[i - 1]} 与 ${orders[i]} 之间有空隙——这段空隙会被其他插件插入`)
+  // 连号只约束主段（519–522）；session-context 在 10300 是单列例外。
+  const band = orders.filter((o) => o !== SECTION_ORDERS.sessionContext).sort((a, b) => a - b)
+  for (let i = 1; i < band.length; i++) {
+    assert.equal(band[i] - band[i - 1], 1,
+      `主段 order 必须连号，但 ${band[i - 1]} 与 ${band[i]} 之间有空隙——这段空隙会被其他插件插入`)
   }
 }
 
@@ -292,12 +300,15 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
 
   assert.ok(persona < preamble, '总纲应在 persona(0) 之后')
   assert.ok(preamble < sessionCtx, '总纲(519)应在身份块(520)之前')
-  assert.ok(sessionCtx < l3 && l3 < l2 && l2 < knowledge, '5 段必须按 520→521→522→523 排')
-  // 分带不变式：插件整体落在 deployment:persona(0) 之后、team:policy(600) 之前。
-  // 与 plan:policy(500) 的关系是"各占各的"：我们的连号段(519–523)整体在 500 之后，
+  assert.ok(preamble < l3 && l3 < l2 && l2 < knowledge, '主段必须按 519→520→521→522 排')
+  // session-context 于 2026-12-09 挪到 10300：排在 tool 段(1000+) 之后，成为 system 最后一段。
+  assert.ok(toolRead < sessionCtx,
+    'session-context(10300) 必须在 tool 段之后——它是 system prompt 的最后一段')
+  // 分带不变式：主段整体落在 deployment:persona(0) 之后、team:policy(600) 之前。
+  // 与 plan:policy(500) 的关系是"各占各的"：我们的连号段(519–522)整体在 500 之后，
   // 但 team:policy(600) 才是不能越过的边界——越过就进了策略带。
-  assert.ok(knowledge < teamPolicy, '插件段必须整体位于 team:policy(600) 之前，不得进入 610–799 策略带')
-  assert.ok(knowledge < toolRead, '插件段必须整体位于 tool:*(1000+) 之前')
+  assert.ok(knowledge < teamPolicy, '主段必须整体位于 team:policy(600) 之前，不得进入 610–799 策略带')
+  assert.ok(knowledge < toolRead, '主段必须整体位于 tool:*(1000+) 之前')
   // plan:policy(500) 是 DSH 自己的段，允许在总纲之前（519 > 500）
   assert.ok(planPolicy < preamble, 'plan:policy(500) 在总纲(519) 之前')
 

@@ -31,6 +31,21 @@
 
 ## [Unreleased]
 
+### 读侧：召回改全局替换、材料前置、session-context 移到 system 末尾
+
+- **全局替换**：`agent/pre-step` 先把 `decision.messages` 里所有本插件 notice
+  （`source.kind = plugin:dsh-tdai-memory-plugin` + `form = notice`）剔除，再插一条本轮最新的。
+  模型每轮只看到 1 份召回材料；实测"同一轮 41 份、其中只有 7 份不同文本"不再复现。
+  只改**发给模型的消息视图**：宿主仍会持久化每一份（前端历史可见），capture 本就整条丢弃 notice。
+- **query 收紧**：`lastUserText`（倒着找第一条有文本的）→ `recallQueryText`
+  （排除 tool / runtime-context / 本插件 notice）。多步之后不再拿工具输出当查询词；
+  保留 ds-bot relay（`kind = bot`）与老格式回落，总闸关闭后行为不变。
+- **材料前置**：notice 从"真人消息之后"改为"真人消息之前"，阅读顺序变成「材料 → 问题」。
+- **session-context 移到最后**：order `520 → 10300`（排在 `deployment:persona-suffix` 之后），
+  主段压实为 519–522；`tdai_recalled_L2_scene_index` 的 system 兜底 order 随之 `522 → 521`。
+- 测试：`recall` 新增 5f（同一轮多步只留 1 份 notice）、调整 5 / 5d 的位置与"无真人消息不召回"断言；
+  `section-registry` 放行 10300 单列例外并改写连号断言；`gateway-timeout` 的位置断言同步。
+
 ### 读侧：L2 场景归入「记忆召回」开关，面板文案对齐
 
 - **行为**：L2 的开关归属从 `profileMemoryEnabled` 改为 `recallEnabled`。L2 已随每轮召回消息

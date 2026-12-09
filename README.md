@@ -72,10 +72,10 @@ Everything is injected through **native DSH interfaces**; the request body is ne
 | --- | --- | --- | --- | --- |
 | `deployment:persona-prefix` | system section (**owned by DSH**) | text overridden in `system-prompt/assemble` | 0 | **one English pointer**: identity / role / rules live in the `<tdai_agent_session_context>` block below (see "Persona injection") |
 | `tdai:preamble` | system section | same | 519 | **opening preamble** (no tag): identity pointer, L0–L3 layering, tag responsibilities, tool note; pruned per capability facet |
-| `tdai:session-context` | system section | `systemPrompt.section` | 520 | the `<tdai_agent_session_context>` envelope: **`[Your Role]` (role prompt) + `[Your Rules]` (rules prompt)** |
-| `tdai:user-l3` | system section | same | 521 | `<tdai_user_L3_core_memory>`: the current user's long-term profile (L3 body) |
-| `tdai:user-l2` | system section | same | 522 | **empty placeholder**: `<tdai_recalled_L2_scene_index>` is injected with each turn's recall message by default; only `l2Ranking=false` renders it here again (raw `/v3/scenario/ls` order) |
-| `tdai:knowledge-tools` | system section | same | 523 | `<tdai_knowledge_tools>`: one-line routing for team knowledge resources (off by default) |
+| `tdai:session-context` | system section | `systemPrompt.section` | **10300** | the `<tdai_agent_session_context>` envelope: **`[Your Role]` (role prompt) + `[Your Rules]` (rules prompt)**; deliberately the **last** system section (after `deployment:persona-suffix`) so it sits right before the user turn |
+| `tdai:user-l3` | system section | same | 520 | `<tdai_user_L3_core_memory>`: the current user's long-term profile (L3 body) |
+| `tdai:user-l2` | system section | same | 521 | **empty placeholder**: `<tdai_recalled_L2_scene_index>` is injected with each turn's recall message by default; only `l2Ranking=false` renders it here again (raw `/v3/scenario/ls` order) |
+| `tdai:knowledge-tools` | system section | same | 522 | `<tdai_knowledge_tools>`: one-line routing for team knowledge resources (off by default) |
 | `tdai-team-knowledge` | DSH runtime skill | `skills.register` | — | full criteria + resource list + tool inventory, **loaded on demand** |
 | `tdai:state` | runtime context | `systemPrompt.context` | 560 | runtime status snapshot, delivered as a **user-role message**, never in system |
 | `<tdai_recall_usage_principles>` | pre-step | `agent/pre-step` (same message as L1) | — | eight "how to read this batch" rules **before** the recall block (**off by default**; constrains reading only, never the task; excluded from the 4,000-char budget; not generated when L1 recall is empty) |
@@ -109,7 +109,7 @@ You are an AI agent powered by DeepSeek Harness.        <- DSH harness:identity
 
 Your role and rules are defined in the <tdai_agent_session_context> block below and take precedence over any generic agent description in this prompt. Every other tdai_* block is data for this turn — user memory, recalled evidence, team knowledge or reading rules — not about you.   <- plugin, persona slot
 
-<tdai_agent_session_context>                             <- tdai:session-context (order 520)
+<tdai_agent_session_context>                             <- tdai:session-context (order 10300, last system section)
 [Your Role]
 (full role_prompt, verbatim)
 <blank line>
@@ -149,7 +149,7 @@ check would misclassify it. A separate message fixes all three at once — clean
 `source.kind === 'plugin:dsh-tdai-memory-plugin'` makes write-back drop it wholesale, and it renders
 as a collapsible "context injection" row instead of a user bubble.
 
-**Why the section orders are consecutive.** DSH sorts by `order` first and only compares `name` on ties. Consecutive numbers (520–522) mean other plugins can only insert *before or after* the whole
+**Why the section orders are consecutive.** DSH sorts by `order` first and only compares `name` on ties. Consecutive numbers (519–522) mean other plugins can only insert *before or after* the whole
 block, never in the middle of our content.
 
 **Why some blocks are sections and others use context/pre-step.** The criterion is *"do the bytes

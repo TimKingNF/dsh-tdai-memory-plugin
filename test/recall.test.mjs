@@ -140,11 +140,11 @@ function recalledMessage(messages) {
   // 真人消息必须**逐字段**保持原样：宿主会把 decision.messages 原样持久化
   //（dsh-agent-loop/lib/index.js:557），一旦在这里改写，前端回显、L0 回流、
   // 宿主所有 `source.kind === 'user'` 判据都会跟着变形。
-  assert.deepEqual(result.messages[0], user, '真人消息必须原样保留（含 content 与 source）')
+  assert.deepEqual(result.messages[1], user, '真人消息必须原样保留（含 content 与 source）')
 
   const injected = recalledMessage(result.messages)
   assert.ok(injected, '应注入一条 plugin 消息')
-  assert.equal(result.messages[1], injected, '召回块应紧跟真人消息之后')
+  assert.equal(result.messages[0], injected, '召回块应插在真人消息之前（2026-12-09：材料前置）')
   assert.deepEqual(result.messages[2], snapshot, '宿主 runtime-context 快照不能被改动（仍在最后）')
 
   // ⚠️ content 必须是**块数组**：宿主契约是 ContentBlock[]
@@ -309,9 +309,9 @@ function recalledMessage(messages) {
   assert.equal(rowsOf(packed).length, 1, '超预算整条跳过（第一名保留）')
 }
 
-// 5d) decision 里没有真人消息（tool 续跑步）：追加到末尾，且必须是结构完整的消息
-//      —— id + source 齐全、content 是块数组，否则 dsh-session 的
-//      assertMessageEventShape 会在持久化/恢复边界判它 "message has invalid content"。
+// 5d) decision 里没有真人消息（tool 续跑步且历史无用户文本）：**不召回**
+//     —— query 只取真人消息（humanUserTexts），取不到就不发检索；这是 2026-12-09
+//     修掉 query 漂移后的必然结果（此前 lastUserText 会拿工具输出当查询词去检索）。
 {
   const { handler } = harness({ enabled: true, recallEnabled: true, injectionEnabled: false }, {
     client: { searchL1: async () => hit() },
@@ -322,16 +322,35 @@ function recalledMessage(messages) {
     async () => ({ kind: 'enter', messages: [toolMsg] }),
   )
 
-  assert.equal(result.messages.length, 2, '无真人消息时追加一条')
-  assert.deepEqual(result.messages[0], toolMsg, '工具结果消息不能被改动')
-  const appended = result.messages[1]
-  assert.equal(appended.source.kind, SOURCE_KIND)
-  assert.equal(appended.source.form, 'notice')
-  assert.ok(Array.isArray(appended.content) && appended.content[0].type === 'text', 'content 必须是块数组')
-  assert.ok(appended.content[0].text.startsWith('<tdai_recalled_L1_memories>'))
+  assert.equal(result.messages.length, 1, '没有真人消息时不做召回（query 为空）')
+  assert.deepEqual(result.messages[0], toolMsg, '工具结果消息原样保留')
 }
 
-// 5e) decision.messages 为空：**绝不能**注入
+// 5f) 同一轮多步：历史里已有一份 notice，再跑一步 → 只保留最新 1 份（全局替换）
+{
+  const { handler } = harness({ enabled: true, recallEnabled: true, injectionEnabled: false }, {
+    client: { searchL1: async () => hit() },
+  })
+  const user = { id: 'm1', role: 'user', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }
+  const first = await handler(
+    { agent: { session: { id: 's1' } }, messages: [user], turn: 1, step: 1 },
+    async () => ({ kind: 'enter', messages: [user] }),
+  )
+  const notice1 = first.messages.find((m) => m.source?.kind === SOURCE_KIND)
+  assert.ok(notice1, 'step 1 应注入一份 notice')
+
+  const assistant = { id: 'a1', role: 'assistant', content: [{ type: 'text', text: 'thinking' }], source: { kind: 'model' } }
+  const second = await handler(
+    { agent: { session: { id: 's1' } }, messages: [user, notice1, assistant], turn: 1, step: 2 },
+    async () => ({ kind: 'enter', messages: [user, notice1, assistant] }),
+  )
+  const notices = second.messages.filter((m) => m.source?.kind === SOURCE_KIND)
+  assert.equal(notices.length, 1, '同一轮多步只保留最新一份：历史旧 notice 被剔除，不累积')
+  assert.notEqual(notices[0], notice1, '保留的是本步新注入的那份')
+  assert.ok(second.messages.includes(user), '真人消息仍在')
+}
+
+
 //     宿主靠 `decision.messages.length === 0` 判定轮次结束
 //     （dsh-agent-loop/lib/index.js:551 `if (turnEnds && decision.messages.length === 0) break`）。
 //     在这里塞一条消息进去 = 轮次永远不结束（每一步都再来一次模型请求）。
@@ -504,7 +523,7 @@ const skillMessages = (text = '帮我看看 RRG 日评那个 skill') => {
   assert.deepEqual(result, decision, '两段都零命中时不该注入任何消息')
 }
 
-// 13) 与上一次注入相同的命中集 → 跳过；命中集变了 → 立刻重新注入
+// 13) 全局替换：同一命中集连续两次都照常注入（签名跳过已随替换一起删除）
 {
   let hits = [skillHit('skill-a', 9)]
   const { handler } = skillHarness({}, {
@@ -514,14 +533,12 @@ const skillMessages = (text = '帮我看看 RRG 日评那个 skill') => {
   const step = () => handler(payload, async () => ({ kind: 'enter', messages: payload.messages }))
 
   assert.ok(recalledMessage((await step()).messages), '命中集首次出现应注入')
-  assert.equal(recalledMessage((await step()).messages), undefined, '同一命中集连续第二次应跳过')
+  assert.ok(recalledMessage((await step()).messages),
+    '同一命中集连续第二次照常注入：历史 notice 会被整份替换，靠签名跳过会让这一步的材料缺掉')
   hits = [skillHit('skill-b', 9)]
-  assert.ok(recalledMessage((await step()).messages), '命中集变化后应立刻重新注入')
+  assert.ok(recalledMessage((await step()).messages), '命中集变化后照常注入')
   hits = []
-  assert.equal(recalledMessage((await step()).messages), undefined, '零命中不注入（去重记录保持不变）')
-  hits = [skillHit('skill-b', 9)]
-  assert.equal(recalledMessage((await step()).messages), undefined,
-    '回到上一次注入过的集合仍算重复 → 跳过（它与历史里已有的块相同）')
+  assert.equal(recalledMessage((await step()).messages), undefined, '零命中不注入')
 }
 
 // 14) 开关：skillsEnabled=false 时不检索、不注入（连 HTTP 都不打）
