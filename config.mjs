@@ -5,9 +5,10 @@
  *
  *   enabled             读侧总开关：控制「L1 召回 + 上下文注入 + 只读工具」，
  *                       false 时这三类全部关闭（还要叠加 identityComplete）
- *     ├─ recallEnabled  L1 自动召回（agent/pre-step 注入 <tdai_recalled_L1_memories>）
- *     │    ├─ recallLimit         单 agent 的条数上限
- *     │    └─ recallPrinciplesEnabled  八条「怎么读这批记忆」的原则段（默认关）
+ *     ├─ recallEnabled  记忆召回：L1 原子记忆 + L2 场景索引（agent/pre-step 同一条消息注入）
+ *     │    ├─ recallLimit         单 agent 的 L1 条数上限
+ *     │    ├─ l2Limit            L2 场景条数上限（从全量场景里按相关性选前 K）
+ *     │    └─ recallPrinciplesEnabled  八条「怎么读这批召回记忆」的原则段（默认关）
  *     ├─ skillsEnabled  云端 skill **按需召回**（agent/pre-step 注入
  *     │                 <tdai_recalled_skills>，与本轮问题一起检索、命中才注入）。
  *     │                 2026-10 改版：不再在 system 里常驻 skill 目录（见 CHANGELOG）。
@@ -270,6 +271,12 @@ export function resolveConfig(config = {}) {
      */
     agentPromptKeepBase: boolOpt(config.agentPromptKeepBase, false),
 
+    /**
+     * L3 长期画像：把 persona 正文（`<tdai_user_L3_core_memory>`）注入 system prompt。
+     *
+     * **只管 L3**（2026-12-09 起）。L2 场景索引已随每轮召回消息走，归属 `recallEnabled`；
+     * 两者不再共用一个开关，面板上也不再让它叫「L3 画像 + L2 索引」。
+     */
     profileMemoryEnabled: boolOpt(config.profileMemoryEnabled, true),
     /**
      * 云端 skill **按需召回**（2026-10 改版）：每轮用"最近几条真人消息"检索一次

@@ -367,7 +367,7 @@ dsh plugin --profile web add ./dsh-tdai-memory-plugin
 「设置 → TDAI Memory」页（设置导航里的顶层一项），按 **读侧 / 写侧 / Bot 与子 agent /
 身份与工作区** 四个 Tab 组织，可即时切换：
 
-- **读侧**：读侧总开关、L1 自动召回（含**单轮召回条数上限**）、**云端 skill 召回**
+- **读侧**：读侧总开关、记忆召回（L1 + L2，含**单轮召回条数上限**）、**云端 skill 召回**
   （含**条数上限**与**分数下限**两个数字框 —— 实际注入条数 = 过分数下限后的前 N 条；
   描述完整返回，所以体量 = 条数 × 描述长度，想省就调小条数）、
   System prompt 注入，以及注入下的各段（会话上下文、**Agent 角色 / 规则 prompt** ——
@@ -386,13 +386,13 @@ dsh plugin --profile web add ./dsh-tdai-memory-plugin
 开关的依赖关系（卡片上按同一层级分组、置灰显示"暂不生效"）：
 
 ```
-读侧总开关 enabled ──┬─ L1 自动召回 recallEnabled（上限 recallLimit，1–20）
+读侧总开关 enabled ──┬─ 记忆召回 recallEnabled（L1 上限 recallLimit / L2 上限 l2Limit）
                      ├─ 云端 skill 召回 skillsEnabled（上限 skillRecallLimit 默认 3
                      │                  + 分数下限 skillRecallMinScore 默认 4）
                      ├─ System prompt 注入 injectionEnabled
                      │    ├─ 会话上下文 sessionContextEnabled
                      │    │    └─ 保留原 persona 行 agentPromptKeepBase
-                     │    ├─ 长期记忆   profileMemoryEnabled
+                     │    ├─ L3 长期画像 profileMemoryEnabled（只管 L3；L2 已归记忆召回）
                      │    └─ 知识库     knowledgeEnabled
                      └─ 只读工具（无独立开关）
 
@@ -445,7 +445,7 @@ export TDAI_MEMORY_USER_KEY=sk-mem-xxx      # meta 面（agent 详情、知识�
 export TDAI_MEMORY_ENABLED=true             # 读侧总开关：召回 + 注入 + 工具
 export TDAI_MEMORY_CAPTURE_ENABLED=true     # 回流（写侧），独立于读侧全部开关
 export TDAI_MEMORY_TASK_WRITE_ENABLED=false # 对话内待办写入 task（写侧），独立；另需 USER_KEY
-export TDAI_MEMORY_RECALL_ENABLED=true      # L1 自动召回
+export TDAI_MEMORY_RECALL_ENABLED=true      # 记忆召回（L1 + L2）
 export TDAI_MEMORY_INJECTION_ENABLED=true   # system prompt 注入总闸（只管下面那几个段）
 export TDAI_MEMORY_SESSION_CONTEXT_ENABLED=true
 export TDAI_MEMORY_AGENT_PROMPT_ENABLED=true        # 角色/规则 → <tdai_agent_session_context> 的 [Your Role]/[Your Rules] + persona 槽指引句

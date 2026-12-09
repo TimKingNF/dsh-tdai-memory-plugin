@@ -97,7 +97,7 @@ function dimmed(html, label) {
   assert.ok(html.includes('role="tablist"'), 'Tab 容器应有 role=tablist')
   assert.ok(html.includes('aria-selected="true"'), '默认 Tab 应 aria-selected')
   assert.ok(html.includes('读侧总开关'), '读侧 Tab 应直接看到读侧总开关')
-  assert.ok(html.includes('L1 自动召回'), '读侧 Tab 应有 L1 召回')
+  assert.ok(html.includes('记忆召回（L1 + L2）'), '读侧 Tab 应有 L1 召回')
   assert.ok(html.includes('System prompt 注入'), '读侧 Tab 应有注入总闸')
   assert.ok(!html.includes('对话回流到 MemoryCore'), '读侧 Tab 不该混入写侧开关')
   assert.ok(!html.includes('默认 Team ID'), '读侧 Tab 不该混入身份表单')
@@ -108,7 +108,7 @@ function dimmed(html, label) {
   const write = render({}, { tab: 'write' })
   assert.ok(write.includes('对话回流到 MemoryCore'), '写侧 Tab 应有回流开关')
   assert.ok(write.includes('子 agent 对话回流'), '写侧 Tab 应有子 agent 回写开关')
-  assert.ok(!write.includes('L1 自动召回'), '写侧 Tab 不该混入读侧开关')
+  assert.ok(!write.includes('记忆召回（L1 + L2）'), '写侧 Tab 不该混入读侧开关')
 
   const bot = render({}, { tab: 'bot' })
   for (const text of ['识别 ds-bot 会话', 'Bot 会话注入云端 skill', 'Bot 会话回写记忆', '群聊前文蒸馏', '子 agent 全量继承读侧']) {
@@ -143,7 +143,7 @@ function dimmed(html, label) {
 {
   const html = render()
   assert.ok(!html.includes('默认身份未填全'), '身份齐全时不应有告警')
-  for (const label of ['L1 自动召回', '云端 skill 召回', 'System prompt 注入']) {
+  for (const label of ['记忆召回（L1 + L2）', '云端 skill 召回', 'System prompt 注入']) {
     assert.equal(dimmed(html, label), false, `身份齐全 + 开关全开时「${label}」不该置灰`)
   }
 }
@@ -151,7 +151,7 @@ function dimmed(html, label) {
 // ── 4) 读侧总开关关闭：读侧置灰；写侧 Tab 不受影响 ──────────────────────────
 {
   const html = render({ enabled: false })
-  for (const label of ['L1 自动召回', 'System prompt 注入', '会话上下文（角色 / 规则）', '知识库（wiki / code-graph）']) {
+  for (const label of ['记忆召回（L1 + L2）', 'System prompt 注入', '会话上下文（角色 / 规则）', '知识库（wiki / code-graph）']) {
     assert.equal(dimmed(html, label), true, `读侧总开关关闭时「${label}」应置灰`)
   }
   assert.ok(!html.includes('默认身份未填全'), '读侧总开关已关时不重复告警')
@@ -166,11 +166,11 @@ function dimmed(html, label) {
   const html = render({ injectionEnabled: false })
   for (const label of [
     '会话上下文（角色 / 规则）', '保留原 persona 行',
-    '长期记忆（L3 画像 + L2 索引）', '知识库（wiki / code-graph）',
+    'L3 长期画像（常驻）', '知识库（wiki / code-graph）',
   ]) {
     assert.equal(dimmed(html, label), true, `注入总闸关闭时「${label}」应置灰`)
   }
-  assert.equal(dimmed(html, 'L1 自动召回'), false, 'L1 召回不依赖注入总闸')
+  assert.equal(dimmed(html, '记忆召回（L1 + L2）'), false, 'L1 召回不依赖注入总闸')
 }
 
 // ── 6) 一级从属：keepBase ← sessionContext ──────────────────────────────────
@@ -302,11 +302,11 @@ function dimmed(html, label) {
 // C3（同源软上限）已于 2026-12-06 全量取证后移除，见 test/recall.test.mjs 的 20) 注释。
 {
   const html = render()
-  assert.ok(html.includes('召回原则段（八条）'), '读侧 Tab 应有「召回原则段（八条）」开关')
+  assert.ok(html.includes('召回记忆使用原则（八条）'), '读侧 Tab 应有「召回记忆使用原则（八条）」开关')
 
   // 默认关（defaultOff）→ 勾选框不勾；否则用户会以为它已经在生效
   {
-    const at = html.indexOf('召回原则段（八条）')
+    const at = html.indexOf('召回记忆使用原则（八条）')
     const label = html.slice(html.lastIndexOf('<label', at), at)
     assert.ok(!label.includes('checked=""'), 'C7 开关默认必须是关（勾选框不勾）')
   }
@@ -314,10 +314,10 @@ function dimmed(html, label) {
   // 关掉 L1 召回 → 原则段开关置灰（它只影响召回块）
   {
     const off = render({ recallEnabled: false })
-    assert.equal(dimmed(off, '召回原则段（八条）'), true, '「L1 自动召回」关闭 → 原则段开关置灰')
-    assert.ok(off.includes('「L1 自动召回」已关闭，此项暂不生效'), '置灰 tooltip 应点名 L1 召回')
+    assert.equal(dimmed(off, '召回记忆使用原则（八条）'), true, '「记忆召回（L1 + L2）」关闭 → 原则段开关置灰')
+    assert.ok(off.includes('「记忆召回（L1 + L2）」已关闭，此项暂不生效'), '置灰 tooltip 应点名 L1 召回')
   }
-  assert.equal(dimmed(render({ enabled: false }), '召回原则段（八条）'), true, '读侧总开关关闭 → 原则段开关置灰')
+  assert.equal(dimmed(render({ enabled: false }), '召回记忆使用原则（八条）'), true, '读侧总开关关闭 → 原则段开关置灰')
 }
 
 console.log('settings card render tests passed: Tab / 折叠分组 / 横向溢出 / 置灰矩阵 / 工作区 Agent / secret / 不可用自解释 / C7 原则段开关')

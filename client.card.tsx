@@ -17,13 +17,13 @@
  * ── 开关依赖表（改文案前先看这张表）────────────────────────────────────────
  *
  *   读侧总开关 enabled
- *     ├─ L1 自动召回 recallEnabled（recallLimit）
- *     ├─ L2 场景相关性召回（l2Limit；无独立开关，跟 profileMemoryEnabled 与 l2Ranking）
+ *     ├─ 记忆召回 recallEnabled（L1 recallLimit + L2 l2Limit）
+ *     │    └─ L2 相关性排序总闸 l2Ranking（仅部署期，逃生舱）
  *     ├─ 云端 skill 召回 skillsEnabled（skillRecallLimit / skillRecallMinScore）
  *     ├─ System prompt 注入 injectionEnabled
  *     │    ├─ sessionContextEnabled（块 = [Your Role] + [Your Rules]）
  *     │    │    └─ agentPromptKeepBase
- *     │    ├─ profileMemoryEnabled
+ *     │    ├─ profileMemoryEnabled（只管 L3 画像；L2 已归上方的记忆召回）
  *     │    └─ knowledgeEnabled
  *     └─ 只读工具（无独立开关）
  *
@@ -64,8 +64,8 @@ const READ_MASTER = {
 }
 const RECALL_TOGGLE = {
   key: 'recallEnabled',
-  label: 'L1 自动召回',
-  hint: '每轮按你的输入检索相关记忆，作为独立消息插入本轮',
+  label: '记忆召回（L1 + L2）',
+  hint: '每轮按你的输入检索：L1 原子记忆（偏好 / 规则 / 既往结论）+ L2 场景索引（按相关性选前 K 条），两段作为同一条独立消息插入本轮；关闭后两者都不注入',
 }
 /**
  * C7 的 A/B 变量：八条手写原则段（`<tdai_recall_usage_principles>`）。
@@ -75,8 +75,8 @@ const RECALL_TOGGLE = {
  */
 const RECALL_PRINCIPLES_TOGGLE = {
   key: 'recallPrinciplesEnabled',
-  label: '召回原则段（八条）',
-  hint: '默认关：在召回块之前插八条「怎么读这批记忆」的约定；不占 4000 字符预算，只约束读法、不改本轮任务',
+  label: '召回记忆使用原则（八条）',
+  hint: '默认关：在召回块之前插八条「怎么读这批召回记忆、怎么引用」的约定（冲突以当前为准、同指纹不重复计数、没有就说不确定）；不占 4000 字符预算，只约束读法、不改本轮任务',
   defaultOff: true,
   dimmedBy: ['recallEnabled'],
 }
@@ -92,7 +92,7 @@ const INJECT_MASTER = {
 }
 
 const READ_DIM_REASON = '「读侧总开关」已关闭，此项暂不生效'
-const RECALL_DIM_REASON = '「L1 自动召回」已关闭，此项暂不生效'
+const RECALL_DIM_REASON = '「记忆召回（L1 + L2）」已关闭，此项暂不生效'
 const SKILL_RECALL_DIM_REASON = '「云端 skill 召回」已关闭，此项暂不生效'
 const INJECT_DIM_REASON = '「System prompt 注入」总闸已关闭，此项暂不生效'
 const SESSION_CONTEXT_DIM_REASON = '「会话上下文（角色 / 规则）」已关闭，此项暂不生效'
@@ -120,8 +120,8 @@ const INJECT_TOGGLES = [
   },
   {
     key: 'profileMemoryEnabled',
-    label: '长期记忆（L3 画像 + L2 索引）',
-    hint: '把画像与场景索引注入 system prompt；L1 召回不受它影响',
+    label: 'L3 长期画像（常驻）',
+    hint: '把用户画像（L3）注入 system prompt；与「记忆召回」互不影响（L2 场景已归召回开关）',
   },
   {
     key: 'knowledgeEnabled',
@@ -843,7 +843,7 @@ function TdaiMemoryCard(props: CardProps) {
           {toggleRow(READ_MASTER, false, '')}
           {toggleRow(RECALL_TOGGLE, !readOn, READ_DIM_REASON)}
           {numericRow('recallLimit', '条（单 agent 的上限，1–20；实际还受 4000 字符预算约束）', !readOn || !recallOn, !readOn ? READ_DIM_REASON : RECALL_DIM_REASON)}
-          {numericRow('l2Limit', '条（每轮按相关性从全部 L2 场景里选前 K 条，1–20）', !readOn, READ_DIM_REASON)}
+          {numericRow('l2Limit', '条（每轮按相关性从全部 L2 场景里选前 K 条，1–20；受「记忆召回」开关控制）', !readOn || !recallOn, !readOn ? READ_DIM_REASON : RECALL_DIM_REASON)}
           {toggleRow(RECALL_PRINCIPLES_TOGGLE, !readOn || !recallOn, !readOn ? READ_DIM_REASON : RECALL_DIM_REASON)}
           {toggleRow(SKILL_RECALL_TOGGLE, !readOn, READ_DIM_REASON)}
           {numericRow('skillRecallLimit', '条（每轮最多注入几条命中，1–10）', !readOn || !skillOn, !readOn ? READ_DIM_REASON : SKILL_RECALL_DIM_REASON)}

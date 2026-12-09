@@ -210,7 +210,7 @@ assert.equal(
   const principles = toggles.find((t) => t.key === 'recallPrinciplesEnabled')
   assert.ok(principles, '卡片应声明 recallPrinciplesEnabled 开关（C7 单变量开关）')
   assert.equal(principles.defaultOff, true, 'C7 开关默认必须是关（默认开就没法做单变量 A/B）')
-  assert.deepEqual(principles.dimmedBy, ['recallEnabled'], '「L1 自动召回」关掉时原则段开关应置灰')
+  assert.deepEqual(principles.dimmedBy, ['recallEnabled'], '「记忆召回」关掉时原则段开关应置灰')
   assert.equal(card.boolOn(liveValue(schema({}).recallPrinciplesEnabled), true), false, 'schema 默认也必须是 false')
   assert.equal(card.boolOn(liveValue(schema({ recallPrinciplesEnabled: 'true' }).recallPrinciplesEnabled), false), true,
     'env 字符串 "true" 必须算开（组合层只有字符串）')

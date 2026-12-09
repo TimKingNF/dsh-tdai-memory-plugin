@@ -361,7 +361,7 @@ const renderPrompt = (assembly) => assembly.sections.map((s) => s.text).filter((
   const stateText = result.contexts[0].text
   assert.ok(stateText.includes('TDAI memory 状态'), 'context 应渲染状态文本')
   assert.ok(stateText.includes('instance=svc') && stateText.includes('agent=a'), '状态应含身份')
-  assert.ok(stateText.includes('L1 自动召回=开'), '状态应含开关')
+  assert.ok(stateText.includes('记忆召回=开'), '状态应含开关')
   const rendered = renderPrompt(result)
   assert.ok(!rendered.includes('TDAI memory 状态'), '状态**不得**出现在 system 文本里')
 

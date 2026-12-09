@@ -31,6 +31,19 @@
 
 ## [Unreleased]
 
+### 读侧：L2 场景归入「记忆召回」开关，面板文案对齐
+
+- **行为**：L2 的开关归属从 `profileMemoryEnabled` 改为 `recallEnabled`。L2 已随每轮召回消息
+  注入、与 L1 同一条消息同一个 query，却仍挂在「长期记忆」下 —— 结果是关掉召回开关后 L2 照旧注入。
+  现在关「记忆召回」= L1 与 L2 一起停。
+- **资产**：`assets` 的 profile 拉取条件改为 `profileMemoryEnabled || recallEnabled`
+  （L3 与 L2 同居一次拉取；只开召回、关画像时 L3 白拉一次但不渲染）。
+- **面板**：「L1 自动召回」→「记忆召回（L1 + L2）」；「长期记忆（L3 画像 + L2 索引）」→
+  「L3 长期画像（常驻）」；「召回原则段（八条）」→「召回记忆使用原则（八条）」；
+  `l2Limit` 的置灰改为同时受读侧总开关与召回开关约束。
+- **状态行**：`/tdai-status` 的「L1 自动召回」改为「记忆召回（L1 上限 / L2 上限）」。
+- **回归**：`test/recall.test.mjs` 新增 (c2)：关掉召回后不注入任何召回块。
+
 ### 读侧：L2 场景块改名 `<tdai_recalled_L2_scene_index>`
 
 - 标签由 `<tdai_user_L2_scene_index>` 改为 `<tdai_recalled_L2_scene_index>`：块的内容是**每轮按当前问题

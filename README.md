@@ -398,7 +398,7 @@ dsh plugin --profile web add ./dsh-tdai-memory-plugin
 "Settings → TDAI Memory" page (a top-level entry in the settings navigation), organized into four
 tabs — **Read / Write / Bot & subagents / Identity & workspaces** — switchable live:
 
-- **Read side**: read master switch, L1 auto recall (with a **per-turn recall cap**), **cloud-skill
+- **Read side**: read master switch, memory recall (L1 + L2, with **per-turn caps**), **cloud-skill
   recall** (with its own **hit cap** and **score floor** — injected count = the first N hits above
   the floor; descriptions are returned in full, so the cost is count × description length),
   system prompt injection, and the sections under it (session context, **Agent role /
@@ -420,13 +420,13 @@ settings panel scrolls vertically only — the old `white-space:nowrap` horizont
 Switch dependencies (the card groups them and greys out anything that is currently inert):
 
 ```
-read master enabled ──┬─ L1 auto recall recallEnabled (cap recallLimit, 1–20)
+read master enabled ──┬─ memory recall recallEnabled (L1 cap recallLimit, L2 cap l2Limit)
                       ├─ cloud-skill recall skillsEnabled (cap skillRecallLimit default 3
                       │                  + score floor skillRecallMinScore default 4)
                       ├─ System prompt injection injectionEnabled
                       │    ├─ session context  sessionContextEnabled
                       │    │    └─ keep the original persona line  agentPromptKeepBase
-                      │    ├─ long-term memory profileMemoryEnabled
+                      │    ├─ L3 long-term profile profileMemoryEnabled (L3 only; L2 moved under recall)
                       │    └─ knowledge base  knowledgeEnabled
                       └─ read-only tools (no separate switch)
 
@@ -483,7 +483,7 @@ export TDAI_MEMORY_USER_KEY=sk-mem-xxx      # meta surface (agent detail, knowle
 export TDAI_MEMORY_ENABLED=true             # read master: recall + injection + tools
 export TDAI_MEMORY_CAPTURE_ENABLED=true     # write-back (write side), independent of every read switch
 export TDAI_MEMORY_TASK_WRITE_ENABLED=false # todo capture into tasks (write side), independent; also needs USER_KEY
-export TDAI_MEMORY_RECALL_ENABLED=true      # L1 auto recall
+export TDAI_MEMORY_RECALL_ENABLED=true      # memory recall (L1 + L2)
 export TDAI_MEMORY_INJECTION_ENABLED=true   # system prompt injection master (only the sections below)
 export TDAI_MEMORY_SESSION_CONTEXT_ENABLED=true
 export TDAI_MEMORY_AGENT_PROMPT_ENABLED=true         # role/rules -> [Your Role]/[Your Rules] in <tdai_agent_session_context> + persona pointer
