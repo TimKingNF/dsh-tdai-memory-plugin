@@ -15,7 +15,7 @@
 > `tdai:session-context` 从 520 挪到 **10300**（排在 `deployment:persona-suffix` 之后，system 最后一段），
 > 主段压实为 519–521；`tdai_recalled_L2_scene_index` 的 system 兜底 order 随之 522 → 521，
 > 随后该段（`tdai:user-l2`）与 `l2Ranking` 逃生舱在 2026-12-10 一并删除 —— L2 只走动态召回。
-> 另：召回块改为每轮**全局替换**（模型每轮只见 1 份）、并前置到真人消息之前。
+> 另：召回块改为**每轮一份**（turn 级去重；跨轮历史无法删除，见 CHANGELOG 未闭合项）、并前置到真人消息之前。
 > **本文逐字文本以 `lib/prompts.mjs` 与 CHANGELOG 的 Unreleased 条目为准。**
 
 **状态：设计记录，尚未施工。** 施工按 §6 一次做完。

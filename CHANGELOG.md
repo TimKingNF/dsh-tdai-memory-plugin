@@ -43,20 +43,21 @@
 - 测试：`load` 段数 5→4、`section-registry` 段表与端到端断言、`sections` / `subagent` /
   `dsbot-readside` 段名列表、`prompt-budget` blocks 表与基线、`settings-card` PATCH_ONLY 白名单。
 
-### 读侧：召回改全局替换、材料前置、session-context 移到 system 末尾
+### 读侧：召回改为每轮一份（turn 级去重）、材料前置、session-context 移到 system 末尾
 
-- **全局替换**：`agent/pre-step` 先把 `decision.messages` 里所有本插件 notice
-  （`source.kind = plugin:dsh-tdai-memory-plugin` + `form = notice`）剔除，再插一条本轮最新的。
-  模型每轮只看到 1 份召回材料；实测"同一轮 41 份、其中只有 7 份不同文本"不再复现。
-  只改**发给模型的消息视图**：宿主仍会持久化每一份（前端历史可见），capture 本就整条丢弃 notice。
+- **turn 级去重**：同一 turn 的多步（工具续步）只召回一次，会话级 Map 记 `payload.turn`。
+  实测"单轮最多 41 份、其中 7 份不同文本"的爆量消失。
+  **跨轮替换做不到**：pre-step 拿到的是本步 claimed 的新输入，历史由 `session.deriveMessages()`
+  从 surface 派生，dsh-session 没有 remove / replace 单条消息的接口（`SurfaceOp.replace` 只支持
+  连续区间压缩）。历史里的旧 notice 插件删不掉，需宿主提供请求期过滤（未闭合项）。
 - **query 收紧**：`lastUserText`（倒着找第一条有文本的）→ `recallQueryText`
   （排除 tool / runtime-context / 本插件 notice）。多步之后不再拿工具输出当查询词；
   保留 ds-bot relay（`kind = bot`）与老格式回落，总闸关闭后行为不变。
 - **材料前置**：notice 从"真人消息之后"改为"真人消息之前"，阅读顺序变成「材料 → 问题」。
 - **session-context 移到最后**：order `520 → 10300`（排在 `deployment:persona-suffix` 之后），
   主段压实为 519–522；`tdai_recalled_L2_scene_index` 的 system 兜底 order 随之 `522 → 521`。
-- 测试：`recall` 新增 5f（同一轮多步只留 1 份 notice）、调整 5 / 5d 的位置与"无真人消息不召回"断言；
-  `section-registry` 放行 10300 单列例外并改写连号断言；`gateway-timeout` 的位置断言同步。
+- 测试：`recall` 5f 改写为 turn 级去重（同 turn 不重复 / 换 turn 重新注入）、13 同改；
+  5 / 5d 的位置与"无真人消息不召回"断言、`section-registry` 10300 单列例外、`gateway-timeout` 位置同步。
 
 ### 读侧：L2 场景归入「记忆召回」开关，面板文案对齐
 

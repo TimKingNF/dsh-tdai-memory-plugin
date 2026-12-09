@@ -322,7 +322,7 @@ function recalledMessage(messages) {
   assert.deepEqual(result.messages[0], toolMsg, '工具结果消息原样保留')
 }
 
-// 5f) 同一轮多步：历史里已有一份 notice，再跑一步 → 只保留最新 1 份（全局替换）
+// 5f) turn 级去重：同一 turn 多步只注入一次；换 turn 会重新注入
 {
   const { handler } = harness({ enabled: true, recallEnabled: true, injectionEnabled: false }, {
     client: { searchL1: async () => hit() },
@@ -341,12 +341,20 @@ function recalledMessage(messages) {
     async () => ({ kind: 'enter', messages: [user, notice1, assistant] }),
   )
   const notices = second.messages.filter((m) => m.source?.kind === SOURCE_KIND)
-  assert.equal(notices.length, 1, '同一轮多步只保留最新一份：历史旧 notice 被剔除，不累积')
-  assert.notEqual(notices[0], notice1, '保留的是本步新注入的那份')
-  assert.ok(second.messages.includes(user), '真人消息仍在')
+  assert.equal(notices.length, 1, '同一 turn 的第二步不再注入（turn 级去重）')
+  assert.equal(notices[0], notice1, '沿用的仍是本 turn 已注入的那份（历史消息插件删不掉）')
+
+  const third = await handler(
+    { agent: { session: { id: 's1' } }, messages: [user, assistant], turn: 2, step: 1 },
+    async () => ({ kind: 'enter', messages: [user, assistant] }),
+  )
+  const notices3 = third.messages.filter((m) => m.source?.kind === SOURCE_KIND)
+  assert.equal(notices3.length, 1, '下一个 turn 会重新召回并注入')
+  assert.notEqual(notices3[0], notice1, 'turn 2 注入的是新的一份')
 }
 
 
+// 5e) decision.messages 为空：**绝不能**注入（turn 结束判据）
 //     宿主靠 `decision.messages.length === 0` 判定轮次结束
 //     （dsh-agent-loop/lib/index.js:551 `if (turnEnds && decision.messages.length === 0) break`）。
 //     在这里塞一条消息进去 = 轮次永远不结束（每一步都再来一次模型请求）。
@@ -519,22 +527,20 @@ const skillMessages = (text = '帮我看看 RRG 日评那个 skill') => {
   assert.deepEqual(result, decision, '两段都零命中时不该注入任何消息')
 }
 
-// 13) 全局替换：同一命中集连续两次都照常注入（签名跳过已随替换一起删除）
+// 13) turn 级去重：同 turn 不重复；换 turn 每轮照常注入（签名跳过已删除）
 {
   let hits = [skillHit('skill-a', 9)]
   const { handler } = skillHarness({}, {
     client: { searchL1: async () => [], searchSkills: async () => ({ items: hits }) },
   })
   const { payload } = skillMessages()
-  const step = () => handler(payload, async () => ({ kind: 'enter', messages: payload.messages }))
+  const step = (turn) => handler({ ...payload, turn }, async () => ({ kind: 'enter', messages: payload.messages }))
 
-  assert.ok(recalledMessage((await step()).messages), '命中集首次出现应注入')
-  assert.ok(recalledMessage((await step()).messages),
-    '同一命中集连续第二次照常注入：历史 notice 会被整份替换，靠签名跳过会让这一步的材料缺掉')
-  hits = [skillHit('skill-b', 9)]
-  assert.ok(recalledMessage((await step()).messages), '命中集变化后照常注入')
+  assert.ok(recalledMessage((await step(1)).messages), 'turn 1 命中应注入')
+  assert.equal(recalledMessage((await step(1)).messages), undefined, '同一 turn 第二次不再注入')
+  assert.ok(recalledMessage((await step(2)).messages), '下一个 turn 重新注入（即便命中集相同）')
   hits = []
-  assert.equal(recalledMessage((await step()).messages), undefined, '零命中不注入')
+  assert.equal(recalledMessage((await step(3)).messages), undefined, '零命中不注入')
 }
 
 // 14) 开关：skillsEnabled=false 时不检索、不注入（连 HTTP 都不打）
