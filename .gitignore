@@ -24,3 +24,6 @@ test/eval/out/
 
 # DSH agent-teams 本地协作状态（team.json / inbox 是本地对话记录与私人记忆引用）
 .agent-teams/
+
+# 本地 agent prompt 改动备份（含 rules_prompt 全文与 agent 详情），不入库
+.tdai-backup/
