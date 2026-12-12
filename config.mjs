@@ -8,7 +8,10 @@
  *     ├─ recallEnabled  记忆召回：L1 原子记忆 + L2 场景索引（agent/pre-step 同一条消息注入）
  *     │    ├─ recallLimit         单 agent 的 L1 条数上限
  *     │    ├─ l2Limit            L2 场景条数上限（从全量场景里按相关性选前 K）
- *     │    └─ recallPrinciplesEnabled  八条「怎么读这批召回记忆」的原则段（默认关）
+ *     │    ├─ recallPrinciplesEnabled  八条「怎么读这批召回记忆」的原则段（默认关）
+ *     │    └─ recallRoiEnabled   召回 ROI 自审计（默认开，2026-12-12）：
+ *     │                          只记「注入成本 / 被引用没有」到本机文件，
+ *     │                          **不改召回内容**，见 docs/recall-roi.zh-CN.md
  *     ├─ skillsEnabled  云端 skill **按需召回**（agent/pre-step 注入
  *     │                 <tdai_recalled_skills>，与本轮问题一起检索、命中才注入）。
  *     │                 2026-10 改版：不再在 system 里常驻 skill 目录（见 CHANGELOG）。
@@ -245,6 +248,15 @@ export function resolveConfig(config = {}) {
     /** 对话内待办写入 task（独立写侧开关，默认关；见文件头开关树）。 */
     taskWriteEnabled: boolOpt(config.taskWriteEnabled, false),
     recallEnabled: boolOpt(config.recallEnabled, true),
+    /**
+     * 召回 ROI 自审计（旁路，默认开）：注入块 + 按需拉起正文的 token 成本、
+     * 每条 L2 / skill 被强/弱引用的次数、按工作区×agent 的汇总。
+     *
+     * 为什么默认开而且独立于 `recallEnabled`：它不改任何注入内容，只记账；
+     * 关掉时连记账一起停（不写盘、不出图标），召回行为逐字节不变。
+     * 口径与已知盲区见 docs/recall-roi.zh-CN.md。
+     */
+    recallRoiEnabled: boolOpt(config.recallRoiEnabled, true),
     injectionEnabled: boolOpt(config.injectionEnabled, true),
     /**
      * `<tdai_agent_session_context>` 块：TDAI agent 的「角色定位 prompt」+「规则固定 prompt」

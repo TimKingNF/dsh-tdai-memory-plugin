@@ -48,6 +48,7 @@ import { GatewayClient } from './client.mjs'
 import { SessionAssets } from './lib/assets.mjs'
 import { registerSections } from './lib/sections.mjs'
 import { wireRecall } from './lib/recall.mjs'
+import { createRecallRoi, wireRecallRoi } from './lib/recall-roi.mjs'
 import { wireCapture } from './lib/capture.mjs'
 import { registerTools, registerKnowledgeTools, registerTaskTools } from './lib/tools.mjs'
 import { registerCommands } from './lib/commands.mjs'
@@ -302,9 +303,20 @@ export function apply(ctx, config = {}) {
     },
   }
 
+  /**
+   * 召回 ROI 自审计（读侧旁路，默认开）。
+   *
+   * 必须在 `wireRecall` **之前**建好：`lib/recall.mjs` 注入完召回块就调
+   * `runtime.roi.noteInjection()` 记账。审计自身 fail-open —— 没有 tokenMeter
+   * 就退化成固定启发式，没有 client-connection 就不挂路由，写盘失败只告警。
+   */
+  const roi = createRecallRoi(runtime)
+  runtime.roi = roi
+
   wireCapture(ctx, runtime)
   registerSections(ctx, runtime)
   wireRecall(ctx, runtime)
+  wireRecallRoi(ctx, runtime)
   registerTools(ctx, runtime)
   registerKnowledgeTools(ctx, runtime)
   registerTaskTools(ctx, runtime)
@@ -366,7 +378,8 @@ export function apply(ctx, config = {}) {
   layerFor(boot)
   log(`enabled: endpoint=${boot.endpoint} instance=${boot.serviceId} team=${boot.teamId} agent=${boot.agentId}`
     + ` workspaceAgents=${boot.workspaceAgentsEnabled ? `${boot.workspaceAgents.length} 条` : 'off'}`
-    + ` recall=${boot.recallEnabled} inject=${boot.injectionEnabled} capture=${boot.captureEnabled} taskWrite=${boot.taskWriteEnabled}`)
+    + ` recall=${boot.recallEnabled} inject=${boot.injectionEnabled} capture=${boot.captureEnabled}`
+    + ` taskWrite=${boot.taskWriteEnabled} roi=${boot.recallRoiEnabled}`)
 }
 
 function buildClient(cfg, log) {

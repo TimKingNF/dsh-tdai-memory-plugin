@@ -211,6 +211,10 @@ function recalledMessage(messages) {
   // 预算函数只做"从末尾丢"，不重排：留下的是得分最高的前几条，编号仍连续
   assert.ok(block.includes('1. [rule]') && block.includes('2. [rule]'), '得分最高的前两条必须保留')
   assert.ok(!block.includes('5. [rule]'), '得分最低的那条应被丢弃')
+  // 折叠行的摘要（source.summary）按**真正进块**的条数报：预算砍掉的不能算进去，
+  // 否则「摘要说 5 条、块里只有 4 条」，用户按摘要回滚判断会判错。
+  const summary = recalledMessage(result.messages).source.summary
+  assert.ok(summary.includes('TDAI L1 召回 4 条'), `摘要条数必须按 kept 算（实际：${summary}）`)
 }
 
 // 5c) 单一身份：只检索一次，身份来自会话有效 cfg；行内没有 self / from 标记

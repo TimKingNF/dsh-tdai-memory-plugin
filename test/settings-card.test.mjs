@@ -30,14 +30,21 @@ const { code } = await transform(tsx, { loader: 'tsx', format: 'esm', jsx: 'tran
 
 const tmpDir = join(here, '.tmp')
 mkdirSync(tmpDir, { recursive: true })
+// 卡片值导入了 client.recall-roi.tsx（召回 ROI Tab / 图标）：一起转成 ESM 放到同目录，
+// 并把相对导入改指 .mjs（Node 不认 .tsx）。
+const roiTsx = readFileSync(join(root, 'client.recall-roi.tsx'), 'utf8')
+const { code: roiCode } = await transform(roiTsx, { loader: 'tsx', format: 'esm', jsx: 'transform', target: 'esnext' })
+const roiFile = join(tmpDir, 'client.recall-roi.mjs')
+writeFileSync(roiFile, roiCode, 'utf8')
 const tmpFile = join(tmpDir, 'card.mjs')
-writeFileSync(tmpFile, code, 'utf8')
+writeFileSync(tmpFile, code.replace('./client.recall-roi.tsx', './client.recall-roi.mjs'), 'utf8')
 let card
 try {
   card = await import(pathToFileURL(tmpFile).href)
 } finally {
   // 模块已进缓存，文件可以立刻删掉（异常路径下也由 .gitignore 兜住）
   rmSync(tmpFile, { force: true })
+  rmSync(roiFile, { force: true })
 }
 
 assert.ok(card.CARD_FIELDS, '卡片应导出 CARD_FIELDS（面板字段的单一事实来源）')

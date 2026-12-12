@@ -31,6 +31,7 @@ const registered = {
   sections: [],
   commands: [],
   listeners: [],
+  routes: [],
   settings: null,
   effects: [],
 }
@@ -73,6 +74,19 @@ const mockCommandsCtx = {
   },
 }
 
+// 召回 ROI 的两条只读路由挂在 `ctx.connection.fetch` 上（宿主 = dsh-client-connection）。
+// 这里给一个最小替身，验证 `apply()` 里 `ctx.inject(['connection'])` 真的把路由挂上了。
+const mockConnectionCtx = {
+  connection: { fetch: { register(route) { registered.routes.push(route); return async () => {} } } },
+  effect(fn) {
+    const disposer = fn()
+    return typeof disposer === 'function' ? disposer : () => {}
+  },
+}
+
+// token-meter 是可选服务：没有它 ROI 也要能跑（退固定启发式）。这里给 null 证明不炸。
+const mockMeterCtx = { tokenMeter: null }
+
 const ctx = {
   logger: { warn() {} },
   fiber: { id: 'tdai-memory' },
@@ -80,6 +94,8 @@ const ctx = {
     if (Array.isArray(deps)) {
       if (deps.includes('settings')) cb(mockSettingsCtx)
       if (deps.includes('commands')) cb(mockCommandsCtx)
+      if (deps.includes('connection')) cb(mockConnectionCtx)
+      if (deps.includes('tokenMeter')) cb(mockMeterCtx)
     }
   },
   tools: { register(def) { registered.tools.push(def) } },
@@ -132,6 +148,26 @@ for (const n of ['tdai_task_add', 'tdai_task_list', 'tdai_task_update', 'tdai_ta
   assert.equal(add.parameters.properties.dedupe.type, 'boolean', 'dedupe 应是 boolean')
   const del = registered.tools.find((t) => t.name === 'tdai_task_delete')
   assert.deepEqual(del.parameters.required, ['task_id'], 'tdai_task_delete 需要 task_id')
+}
+
+// ── 召回 ROI 的接线：两条只读路由 + session/event 监听 ─────────────────────────
+//
+// 真机表现就是这一条最容易静默失败：`connection` 是别的插件 provide 的可选服务，
+// 用顶层 inject 写死会让 headless 宿主直接挂不上；用 `ctx.inject(['connection'])`
+// 才会在服务就绪后回调。这里断言真的挂了两条 GET 路由，且事件监听在。
+{
+  const paths = registered.routes.map((route) => route.path).sort()
+  assert.deepEqual(paths, ['/api/tdai-memory/recall-roi/stats', '/api/tdai-memory/recall-roi/turn'],
+    '应挂两条只读路由（都在 /api 之下）')
+  for (const route of registered.routes) {
+    assert.deepEqual(route.methods, ['GET'], `${route.path} 只收 GET`)
+    assert.equal(route.requestBody, 'buffered')
+    assert.equal(typeof route.fetch, 'function')
+  }
+  const sessionEventHandlers = registered.listeners.filter(([ev]) => ev === 'session/event').length
+  assert.ok(sessionEventHandlers >= 1, 'session/event 上应有 ROI 的结算监听')
+  assert.equal(resolveConfig(Config({})).recallRoiEnabled, true, '召回 ROI 默认开')
+  assert.equal(resolveConfig(Config({ recallRoiEnabled: 'false' })).recallRoiEnabled, false, 'env "false" 必须能关掉它')
 }
 
 // ── settings（0.1.7-rc.1 模型）───────────────────────────────────────────────

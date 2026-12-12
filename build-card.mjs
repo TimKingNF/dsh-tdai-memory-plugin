@@ -36,6 +36,12 @@ export async function buildCardText({ entry = join(here, 'client.card.tsx') } = 
       // 否则 bundle 内嵌第二份 React，hooks 与 slot 渲染的 React 实例不匹配直接崩溃。
       'react',
       'react/jsx-runtime',
+      // react-dom 只为一件事：把召回 ROI 面板 portal 到 body。
+      // 宿主的面板就是 portal 出去的 —— 只有挂到 body 上，`--dsw-specific-menu`
+      // 那层半透明底色背后才是「页面背景」，而不是聊天正文；留在消息行里做
+      // 容器内绝对定位时，正文会原样透上来（白肤发灰、黑肤发糊）。
+      // 同样是外部依赖：bundle 里再打一份 react-dom 会与 shell 的实例打架。
+      'react-dom',
     ],
     define: { 'process.env.NODE_ENV': '"production"' },
     minify: true,

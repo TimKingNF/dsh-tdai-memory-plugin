@@ -44,16 +44,18 @@
  */
 import React from 'react'
 import type { Context } from '@deepseek-ai/cordis'
+import { RecallRoiTab, registerRecallRoi } from './client.recall-roi.tsx'
 
 const NS = 'tdai-memory'
 
-type TabId = 'read' | 'write' | 'bot' | 'identity'
+type TabId = 'read' | 'write' | 'bot' | 'identity' | 'roi'
 
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'read', label: '读侧' },
   { id: 'write', label: '写侧' },
   { id: 'bot', label: 'Bot 与子 agent' },
   { id: 'identity', label: '身份与工作区' },
+  { id: 'roi', label: '召回 ROI' },
 ]
 
 const READ_MASTER = {
@@ -83,6 +85,17 @@ const SKILL_RECALL_TOGGLE = {
   key: 'skillsEnabled',
   label: '云端 skill 召回',
   hint: '每轮按当前对话检索这个 agent 名下的云端 skill，命中才注入（只给名字 + 一句描述，正文按需用 tdai_skill_view 取）',
+}
+/**
+ * 召回 ROI 自审计（2026-12-12）。默认开：只把「召回成本 / 被引用没有」记到本机
+ * `recall-roi.json`，**不改召回内容**；关掉 = 不采集、不落盘、每轮末尾不出图标
+ * （设置页仍可看历史统计）。
+ */
+const RECALL_ROI_TOGGLE = {
+  key: 'recallRoiEnabled',
+  label: '召回 ROI 自审计',
+  hint: '默认开：每轮末尾的图标显示本轮召回的 token 占比与引用数，点击看逐条明细；只记账、不改召回内容',
+  dimmedBy: ['enabled'],
 }
 const INJECT_MASTER = {
   key: 'injectionEnabled',
@@ -264,6 +277,7 @@ export const CARD_FIELDS = {
   toggles: [
     READ_MASTER,
     RECALL_TOGGLE,
+    RECALL_ROI_TOGGLE,
     RECALL_PRINCIPLES_TOGGLE,
     SKILL_RECALL_TOGGLE,
     INJECT_MASTER,
@@ -844,6 +858,7 @@ function TdaiMemoryCard(props: CardProps) {
           {numericRow('recallLimit', '条（单 agent 的上限，1–20；实际还受 4000 字符预算约束）', !readOn || !recallOn, !readOn ? READ_DIM_REASON : RECALL_DIM_REASON)}
           {numericRow('l2Limit', '条（每轮按相关性从全部 L2 场景里选前 K 条，1–20；受「记忆召回」开关控制）', !readOn || !recallOn, !readOn ? READ_DIM_REASON : RECALL_DIM_REASON)}
           {toggleRow(RECALL_PRINCIPLES_TOGGLE, !readOn || !recallOn, !readOn ? READ_DIM_REASON : RECALL_DIM_REASON)}
+          {toggleRow(RECALL_ROI_TOGGLE, !readOn, READ_DIM_REASON)}
           {toggleRow(SKILL_RECALL_TOGGLE, !readOn, READ_DIM_REASON)}
           {numericRow('skillRecallLimit', '条（每轮最多注入几条命中，1–10）', !readOn || !skillOn, !readOn ? READ_DIM_REASON : SKILL_RECALL_DIM_REASON)}
           {numericRow('skillRecallMinScore', '分以下不注入（默认 4；0 = 关掉闸门）', !readOn || !skillOn, !readOn ? READ_DIM_REASON : SKILL_RECALL_DIM_REASON)}
@@ -1070,7 +1085,8 @@ function TdaiMemoryCard(props: CardProps) {
   const content = tab === 'read' ? readTab
     : tab === 'write' ? writeTab
       : tab === 'bot' ? botTab
-        : identityTab
+        : tab === 'roi' ? <RecallRoiTab />
+          : identityTab
 
   return (
     <div style={rootStyle}>
@@ -1482,6 +1498,11 @@ export const SETTINGS_ENTRY_ID = NS
 export function apply(ctx: Context) {
   const describe = ctx.configForms.describe()
   const form = ctx.configForms.get(NS)
+  // 每轮末尾的召回 ROI 图标（插槽由 ui-chat 提供；宿主没有就静默不挂）
+  try {
+    registerRecallRoi(ctx)
+  } catch {}
+
   ctx.slots.inject('settings.section', () =>
     ctx.slots.register({
       name: 'settings.section',

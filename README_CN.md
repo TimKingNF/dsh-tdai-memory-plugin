@@ -190,6 +190,31 @@ env 要重启）。体量：命中 3 条 ≈ 2.5 KB、5 条 ≈ 4.5 KB，零命�
 会变的（L1 召回）绝不进 system —— system 是前缀，抖一次就打穿上游的前缀缓存。
 详见设计文档 §5.3。
 
+### 召回 ROI 自审计（`recallRoiEnabled`，默认开）
+
+召回块每轮都进尾部消息，是有成本的；但它有用没用，此前只能凭感觉。这一块把它变成可核对的数
+（范围：**L2 场景 + 云端 skill**；L1 原子记忆只计成本、不建条目统计）：
+
+| 指标 | 算式 |
+| --- | --- |
+| 召回成本 | 注入的通知块 tokens **+** 本轮 `tdai_read_scene` / `tdai_skill_view` 拉起的正文 tokens |
+| token 占比 | 召回成本 ÷ 本轮最近一次请求的 prompt tokens（provider 报的 `pressureTokens`；取不到就是「不可得」，不显 0） |
+| 引用（强 / 弱） | **强** = 调了 `tdai_read_scene{path}` / `tdai_skill_view{skill_name}` 命中该条；**弱** = 回答正文里点到该条的 distinctive clue（场景路径 / skill 名 / 文件路径 / 反引号片段） |
+| 引用率 | (强 + 弱) ÷ 可判定条目数；抽不出 clue 的条目记「不可判定」，不进分母 |
+
+- **展示**：每轮末尾一个图标（排在「用量」之后，`召回 4.4% · 2/3`），点击看逐条明细与命中原句；
+  设置页新增「召回 ROI」Tab，按**工作区 × agent** 给出召回最多 Top-5 / 最少 Bottom-5 L2、
+  零引用类型清单（召回 ≥10 次且 0 引用 → 建议降权/停注，**仅供建议，不自动执行**）。
+- **落盘**：`<DSH_HOME>/storages/tdai-memory-plugin/recall-roi.json`，最近 300 轮明细 + 条目计数；
+  损坏时备份成 `.corrupt-<ts>` 后从空表继续。只落 id / 类型 / 80 字标签 / 计数，
+  **不落记忆正文、不落回答原文、不落 query**。
+- **两条只读路由**：`api/tdai-memory/recall-roi/turn?messageId=…`、`api/tdai-memory/recall-roi/stats`。
+- **它证明什么**：这是「点名 / 取正文率」，不是语义使用率 —— 意译复述会漏、写「查了但没用」也会
+  命中；面板给命中原句让人一眼复核。
+- **回滚**：`recallRoiEnabled=false`（或 `TDAI_MEMORY_RECALL_ROI_ENABLED=false`）= 不采集、不落盘、
+  不出图标；**召回行为逐字节不变**。
+- 口径、判据、阈值与未闭合清单见 [docs/recall-roi.zh-CN.md](docs/recall-roi.zh-CN.md)。
+
 ### 团队知识为什么做成 skill
 
 wiki / code-graph 的「判断依据 + 资源清单 + curl 配方」原来整段常驻 system（4.4KB），
@@ -568,6 +593,7 @@ npm run check:secrets  # 扫描已跟踪文件里的疑似凭据（也是 npm te
 | [docs/prompt-design.zh-CN.md](docs/prompt-design.zh-CN.md) | 中文 | 提示词注入的优化思路、缓存视角下的风险（含"装别的插件会改提示词 → 前缀缓存失效"）与尚未解决的潜在问题 |
 | [docs/prompt-injection-redesign.md](docs/prompt-injection-redesign.md) | 中文 | 改造施工图：每一条决策、每一处对 DSH / 插件 / proxy 源码的引用 |
 | [docs/proposals/workspace-agent-identity.zh-CN.md](docs/proposals/workspace-agent-identity.zh-CN.md) | 中文 | 多工作区多 Agent：身份解析语义、面板交互方案、横向溢出修复、运行时链路与回滚 |
+| [docs/recall-roi.zh-CN.md](docs/recall-roi.zh-CN.md) | 中文 | 召回 ROI 自审计：成本与占比口径、强/弱引用判据与已知盲区、落盘结构与隐私、两条只读路由、常量与未闭合清单 |
 
 ## License
 

@@ -211,6 +211,35 @@ the count, never shorten the description**: half a description forces the model 
 Child sessions do **not** recall skills by default (turn on "subagents fully inherit the read side");
 the `tdai_skill_search` / `tdai_skill_view` tools stay available in them either way.
 
+### Recall ROI self-audit (`recallRoiEnabled`, on by default)
+
+Recall blocks ride every turn's tail message, so they cost tokens, yet whether they are useful used to
+be pure guesswork. This turns it into numbers (scope: **L2 scenes + cloud skills**; L1 atomic memories
+contribute cost only, no per-item stats):
+
+| Metric | Formula |
+| --- | --- |
+| recall cost | injected notice-block tokens **+** body tokens pulled this turn by `tdai_read_scene` / `tdai_skill_view` |
+| token share | recall cost / this turn's latest request prompt tokens (provider-reported `pressureTokens`; "unavailable" when missing, never 0) |
+| citations (strong / weak) | **strong** = a `tdai_read_scene{path}` / `tdai_skill_view{skill_name}` call hit that item; **weak** = the reply text mentioned one of its distinctive clues (scene path / skill name / file path / backticked span) |
+| citation rate | (strong + weak) / decidable items; items with no clue are "undecidable" and leave the denominator |
+
+- **Surfaces**: an icon at the end of every turn (placed after the usage pill, e.g. `召回 4.4% · 2/3`),
+  click for per-item detail with the matching sentence; and a "Recall ROI" settings tab that groups by
+  **workspace × agent**, with the top-5 / bottom-5 most-recalled L2 scenes and a zero-citation type list
+  (>=10 recalls, 0 citations -> suggests down-weighting; **advice only, nothing runs automatically**).
+- **Storage**: `<DSH_HOME>/storages/tdai-memory-plugin/recall-roi.json` with the last 300 turn records
+  plus per-item counters; a corrupt file is renamed to `.corrupt-<ts>` and collection restarts empty.
+  Only ids, types, an 80-char label, counters and timestamps are stored — no memory bodies, no reply
+  text, no queries.
+- **Two read-only routes**: `api/tdai-memory/recall-roi/turn?messageId=...`, `api/tdai-memory/recall-roi/stats`.
+- **What it proves**: this is a "named or opened" rate, not semantic usage — paraphrase goes unseen,
+  and "I checked X but it did not apply" still counts. The panel shows the matched sentence so a human
+  can judge in one glance.
+- **Rollback**: `recallRoiEnabled=false` (or `TDAI_MEMORY_RECALL_ROI_ENABLED=false`) = no collection, no
+  file, no icon; **recall behaviour stays byte-identical**.
+- Definitions, criteria, thresholds and the open-gap list live in [docs/recall-roi.zh-CN.md](docs/recall-roi.zh-CN.md).
+
 ### Why team knowledge is a skill
 
 The wiki/code-graph "criteria + resource list + curl recipe" used to sit in system prompt as a 4.4KB
@@ -611,6 +640,7 @@ content:
 | [docs/prompt-design.zh-CN.md](docs/prompt-design.zh-CN.md) | 中文 | the prompt-injection optimisation rationale, prompt-cache risks (including "installing other plugins invalidates the prefix cache") and known open issues |
 | [docs/prompt-injection-redesign.md](docs/prompt-injection-redesign.md) | 中文 | the construction blueprint: every decision, every citation into DSH / plugin / proxy source |
 | [docs/proposals/workspace-agent-identity.zh-CN.md](docs/proposals/workspace-agent-identity.zh-CN.md) | 中文 | multi-workspace multi-agent: identity resolution semantics, settings interaction design, horizontal-overflow fix, runtime chain and rollback |
+| [docs/recall-roi.zh-CN.md](docs/recall-roi.zh-CN.md) | 中文 | recall ROI self-audit: cost/share formulas, strong/weak citation criteria and known blind spots, storage schema and privacy, the two read-only routes, constants and open gaps |
 
 ## License
 

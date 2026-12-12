@@ -17,6 +17,8 @@
         workspaceAgents: !!js process.env.TDAI_MEMORY_WORKSPACE_AGENTS ?? ''
         enabled: !!js process.env.TDAI_MEMORY_ENABLED ?? ''
         recallEnabled: !!js process.env.TDAI_MEMORY_RECALL_ENABLED ?? ''
+        # 召回 ROI 自审计（默认开）：只记账到本机文件，不改召回内容。
+        recallRoiEnabled: !!js process.env.TDAI_MEMORY_RECALL_ROI_ENABLED ?? ''
         injectionEnabled: !!js process.env.TDAI_MEMORY_INJECTION_ENABLED ?? ''
         captureEnabled: !!js process.env.TDAI_MEMORY_CAPTURE_ENABLED ?? ''
         taskWriteEnabled: !!js process.env.TDAI_MEMORY_TASK_WRITE_ENABLED ?? ''

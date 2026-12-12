@@ -30,14 +30,23 @@ const { code } = await transform(tsx, {
 })
 const tmpDir = join(here, '.tmp')
 mkdirSync(tmpDir, { recursive: true })
+// 卡片现在值导入了 client.recall-roi.tsx（召回 ROI 的 Tab 与图标）。转成 ESM 放到
+// 同一个 .tmp 目录下，并把相对导入改指 .mjs —— 否则 Node 解析不到 .tsx。
+const roiTsx = readFileSync(join(root, 'client.recall-roi.tsx'), 'utf8')
+const { code: roiCode } = await transform(roiTsx, {
+  loader: 'tsx', format: 'esm', jsx: 'transform', target: 'esnext',
+})
+const roiFile = join(tmpDir, 'client.recall-roi.mjs')
+writeFileSync(roiFile, roiCode, 'utf8')
 const tmpFile = join(tmpDir, 'card-render.mjs')
-writeFileSync(tmpFile, `${code}\nexport { TdaiMemoryCard };\n`, 'utf8')
+writeFileSync(tmpFile, `${code.replace('./client.recall-roi.tsx', './client.recall-roi.mjs')}\nexport { TdaiMemoryCard };\n`, 'utf8')
 let Card
 try {
   const mod = await import(pathToFileURL(tmpFile).href)
   Card = mod.TdaiMemoryCard
 } finally {
   rmSync(tmpFile, { force: true })
+  rmSync(roiFile, { force: true })
 }
 
 const FULL = {
@@ -91,7 +100,7 @@ function dimmed(html, label) {
 // ── 1) Tab 与分组：读侧默认可见，其它 Tab 分开渲染 ──────────────────────────
 {
   const html = render()
-  for (const label of ['读侧', '写侧', 'Bot 与子 agent', '身份与工作区']) {
+  for (const label of ['读侧', '写侧', 'Bot 与子 agent', '身份与工作区', '召回 ROI']) {
     assert.ok(html.includes(`>${label}</button>`), `应有 Tab「${label}」`)
   }
   assert.ok(html.includes('role="tablist"'), 'Tab 容器应有 role=tablist')
@@ -118,6 +127,12 @@ function dimmed(html, label) {
   assert.ok(bot.includes('群聊窗口条数'), 'Bot Tab 应包含群聊窗口参数')
   assert.ok(bot.includes('蒸馏模型'), 'Bot Tab 应包含蒸馏模型')
   assert.ok(bot.includes('台账路径'), 'Bot Tab 应包含台账路径')
+
+  // 召回 ROI Tab：服务端渲染不发请求，只渲染空态外壳（真实数据在浏览器里取）
+  const roi = render({}, { tab: 'roi' })
+  assert.ok(roi.includes('召回 ROI（L2 场景 + 云端 skill）'), 'ROI Tab 应有标题')
+  assert.ok(roi.includes('读取中…'), '首次渲染是加载态')
+  assert.ok(roi.includes('只记账，不改召回内容'), 'ROI Tab 要说明它是记账开关')
 
   const identity = render({}, { tab: 'identity' })
   for (const text of ['默认 Team ID', '默认 Agent ID', 'MemoryCore 地址', '工作区 Agent']) {
