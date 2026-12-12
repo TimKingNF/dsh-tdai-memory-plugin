@@ -178,6 +178,14 @@ function makeClient(logs) {
     const out = await makeClient([]).knowledgeToolsCall(base, 'wiki-1fqn0olg', 'read_page', { refs: ['wiki/a.md'] })
     assert.ok(!out.text.includes('[tdai]'), '全部取到内容时不该加任何注解')
   })
+  // 目录型条目（list_pages）不是引用：不该被算成「没取到内容」
+  await withServer((req, res) => json(res, 200, {
+    code: 0,
+    data: { items: [{ id: 'concepts/国策树', title: '国策树', path: 'wiki/concepts/国策树.md' }, { id: 'index', title: 'index' }] },
+  }), async (base) => {
+    const out = await makeClient([]).knowledgeToolsCall(base, 'wiki-1fqn0olg', 'list_pages', {})
+    assert.ok(!out.text.includes('[tdai]'), `目录条目不该被当成空引用去注解，实际：${out.text.slice(-120)}`)
+  })
 }
 
 // ── 6) 主网关路径的日志也带 cause（safe() 的失败不该只剩 "fetch failed"）────────

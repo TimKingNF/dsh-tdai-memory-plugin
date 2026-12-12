@@ -46,6 +46,13 @@ function harness({ cfg = {}, asset = null, client = {}, assets = {} } = {}) {
   return { run, tools, calls }
 }
 
+/** 失败必须走抛出：宿主只把 throw 标成 isError（依据见 lib/tools.mjs 的 TdaiToolError 注释）。 */
+async function failureOf(promise) {
+  const error = await promise.then(() => null, (e) => e)
+  assert.ok(error instanceof Error, '应当抛出错误，而不是返回一段说明文字')
+  return error
+}
+
 const boundAsset = {
   identity: { session_id: 's1' },
   knowledge: [
@@ -57,28 +64,30 @@ const boundAsset = {
 // ── 1) 开关关闭 / 无绑定资源：给出可操作的提示，不发起请求 ────────────────────
 {
   const h = harness({ cfg: { knowledgeEnabled: false }, asset: boundAsset })
-  assert.ok((await h.run('tdai_knowledge_call', { knowledge_id: 'cg-1', tool_name: 'search' })).includes('未启用'))
+  const error = await failureOf(h.run('tdai_knowledge_call', { knowledge_id: 'cg-1', tool_name: 'search' }))
+  assert.match(error.message, /未启用/)
+  assert.match(error.message, /^next: /m, '失败要在正文末行给 next 行')
   assert.equal(h.calls.length, 0, '开关关闭时不应发起任何请求')
 }
 {
   const h = harness({ asset: { identity: {}, knowledge: [] } })
-  const out = await h.run('tdai_knowledge_call', { knowledge_id: 'cg-1', tool_name: 'search' })
-  assert.ok(out.includes('没有绑定团队知识资源'), '无绑定时应提示刷新资产')
+  const error = await failureOf(h.run('tdai_knowledge_call', { knowledge_id: 'cg-1', tool_name: 'search' }))
+  assert.match(error.message, /没有绑定团队知识资源/)
   assert.equal(h.calls.length, 0, '无绑定资源时不应发起请求')
 }
 
 // ── 2) 越权防护：未绑定的 knowledge_id 一律拒绝，且不请求服务端 ──────────────
 {
   const h = harness({ asset: boundAsset })
-  const out = await h.run('tdai_knowledge_call', { knowledge_id: 'cg-evil', tool_name: 'search' })
-  assert.ok(out.includes('未绑定的知识资源'), `应拒绝未绑定资源，实际：${out}`)
-  assert.ok(out.includes('cg-1'), '拒绝时应列出当前可用资源，便于模型改用正确的 id')
+  const error = await failureOf(h.run('tdai_knowledge_call', { knowledge_id: 'cg-evil', tool_name: 'search' }))
+  assert.match(error.message, /未绑定的知识资源/)
+  assert.match(error.message, /cg-1/, '拒绝时应列出当前可用资源，便于模型改用正确的 id')
   assert.equal(h.calls.length, 0, '**不得**拿未绑定的 id 去请求服务端')
 }
 {
   const h = harness({ asset: boundAsset })
-  const out = await h.run('tdai_knowledge_tools', { knowledge_id: 'wiki-evil' })
-  assert.ok(out.includes('未绑定的知识资源'))
+  const error = await failureOf(h.run('tdai_knowledge_tools', { knowledge_id: 'wiki-evil' }))
+  assert.match(error.message, /未绑定的知识资源/)
   assert.equal(h.calls.length, 0)
 }
 
@@ -88,7 +97,8 @@ const boundAsset = {
   const out = await h.run('tdai_knowledge_call', {
     knowledge_id: 'cg-1', tool_name: 'explore', params: { query: 'SessionManager' },
   })
-  assert.equal(out, 'EXPLORE-RESULT')
+  assert.equal(out.status, 'ok')
+  assert.equal(out.content, 'EXPLORE-RESULT')
   assert.deepEqual(h.calls[0], ['call', 'http://kb/v3', 'cg-1', 'explore', { query: 'SessionManager' }])
 }
 {
@@ -101,14 +111,15 @@ const boundAsset = {
 // ── 4) 错误语义：isError / 不可达 / 缺 tool_name ─────────────────────────────
 {
   const h = harness({ asset: boundAsset, client: { call: { ok: false, text: 'instance not loaded' } } })
-  const out = await h.run('tdai_knowledge_call', { knowledge_id: 'cg-1', tool_name: 'explore' })
-  assert.ok(out.includes('调用失败') && out.includes('instance not loaded'),
-    'isError 结果必须显式标成失败，不能当成功结果返回')
+  const error = await failureOf(h.run('tdai_knowledge_call', { knowledge_id: 'cg-1', tool_name: 'explore' }))
+  assert.match(error.message, /失败/)
+  assert.match(error.message, /instance not loaded/, 'isError 结果必须显式标成失败，且带上服务端原因')
+  assert.match(error.message, /^next: /m)
 }
 {
   const h = harness({ asset: boundAsset })
-  const out = await h.run('tdai_knowledge_call', { knowledge_id: 'cg-1', tool_name: '' })
-  assert.ok(out.includes('缺少 tool_name'))
+  const error = await failureOf(h.run('tdai_knowledge_call', { knowledge_id: 'cg-1', tool_name: '' }))
+  assert.match(error.message, /缺少 tool_name/)
   assert.equal(h.calls.length, 0)
 }
 
@@ -124,8 +135,8 @@ const boundAsset = {
 }
 {
   const h = harness({ asset: boundAsset, client: { listError: 'HTTP 500 · kb down' } })
-  const out = await h.run('tdai_knowledge_tools', { knowledge_id: 'cg-1' })
-  assert.ok(out.includes('kb down'), `取不到清单时应把服务端原因转达出去，实际：${out}`)
+  const error = await failureOf(h.run('tdai_knowledge_tools', { knowledge_id: 'cg-1' }))
+  assert.match(error.message, /kb down/, `取不到清单时应把服务端原因转达出去，实际：${error.message}`)
 }
 
 // ── 6) 两个工具都注册了，且 schema 是合法的 JSON Schema 对象 ─────────────────
@@ -137,7 +148,10 @@ const boundAsset = {
   }
   const call = h.tools.get('tdai_knowledge_call')
   assert.deepEqual(call.parameters.required, ['knowledge_id', 'tool_name'])
-  assert.equal(call.parameters.properties.params.type, 'object', 'params 应是 JSON 对象（知识服务要求）')
+  assert.equal(call.output.schema.type, 'object', 'knowledge_call 的输出是对象（status/content）')
+  assert.deepEqual(call.output.schema.required, ['status', 'content'])
+  assert.deepEqual(call.output.schema.properties.status.enum, ['ok', 'empty'])
+  assert.equal(h.tools.get('tdai_knowledge_tools').output.schema.type, 'string', '这一格本轮不动')
 }
 
 // ── 7) 会话解析：必须用 exec.agent.session（DSH 把当前 agent 挂第二参数）────────
@@ -149,8 +163,9 @@ const boundAsset = {
 {
   // 最小护栏：exec 里的会话查不到资产时，如实回"没有绑定"而不是抛
   const h = harness({ asset: { identity: {}, knowledge: [] } })
-  const out = await h.run('tdai_knowledge_call', { knowledge_id: 'cg-1', tool_name: 'search' }, { agent: { session: { id: 's1' } } })
-  assert.equal(out, '当前会话没有绑定团队知识资源。（可用 /tdai-sync 刷新资产，或确认 agent 是否绑定了知识资源。）')
+  const error = await failureOf(h.run('tdai_knowledge_call', { knowledge_id: 'cg-1', tool_name: 'search' }, { agent: { session: { id: 's1' } } }))
+  assert.match(error.message, /没有绑定团队知识资源/)
+  assert.match(error.message, /tdai-sync/, '失败提示里要给可执行的下一步')
 }
 {
   // 会话键不同的资产：只有当工具用了 exec.agent.session 时才命中
@@ -180,7 +195,7 @@ const boundAsset = {
     { agent: { session: { id: 'live-session' } } },
   )
   assert.equal(caught.session, 'live-session', '必须用 exec.agent.session 查资产，不能回落到 sessions.list()[0]')
-  assert.equal(out, 'CALLED', '会话对上了就应该真的调用工具')
+  assert.equal(out.content, 'CALLED', '会话对上了就应该真的调用工具')
 }
 {
   // 宿主没给 exec（老宿主/内部调用）：回落 ctx.agent.session，而不是乱挑一个会话
@@ -221,7 +236,7 @@ const boundAsset = {
     client: { call: { ok: true, text: 'SELF-CONTROL-RESULT' } },
   })
   const out = await h.run('tdai_knowledge_call', { knowledge_id: 'wiki-2', tool_name: 'search' })
-  assert.equal(out, 'SELF-CONTROL-RESULT', '刷新后应能用正文里的新 id 真调通')
+  assert.equal(out.content, 'SELF-CONTROL-RESULT', '刷新后应能用正文里的新 id 真调通')
   assert.equal(refreshes, 1, '应恰好刷新一次')
   assert.deepEqual(h.calls[0], ['call', 'http://kb/v3', 'wiki-2', 'search', {}])
 }
@@ -247,8 +262,8 @@ const boundAsset = {
   const fresh = { ...boundAsset, loadedAt: Date.now() }
   let refreshes = 0
   const h = harness({ asset: fresh, assets: { refresh: async () => { refreshes += 1; return fresh } } })
-  const out = await h.run('tdai_knowledge_call', { knowledge_id: 'wiki-evil', tool_name: 'search' })
-  assert.ok(out.includes('未绑定的知识资源'))
+  const error = await failureOf(h.run('tdai_knowledge_call', { knowledge_id: 'wiki-evil', tool_name: 'search' }))
+  assert.match(error.message, /未绑定的知识资源/)
   assert.equal(refreshes, 0, '资产够新 → 刚查过，不必再打一遍网关')
   assert.equal(h.calls.length, 0, '仍不得拿未绑定的 id 请求服务端')
 }
@@ -258,8 +273,9 @@ const boundAsset = {
   const stale = { ...boundAsset, loadedAt: Date.now() - 60_000 }
   let refreshes = 0
   const h = harness({ asset: stale, assets: { refresh: async () => { refreshes += 1; return stale } } })
-  const out = await h.run('tdai_knowledge_call', { knowledge_id: 'wiki-evil', tool_name: 'search' })
-  assert.ok(out.includes('未绑定的知识资源') && out.includes('wiki-1'), '拒绝时要列出刷新后的可用资源')
+  const error = await failureOf(h.run('tdai_knowledge_call', { knowledge_id: 'wiki-evil', tool_name: 'search' }))
+  assert.match(error.message, /未绑定的知识资源/)
+  assert.match(error.message, /wiki-1/, '拒绝时要列出刷新后的可用资源')
   assert.equal(refreshes, 1, '只刷新一次')
   assert.equal(h.calls.length, 0)
 }
@@ -271,9 +287,22 @@ const boundAsset = {
     asset: null,
     assets: { ensure: async () => null, refresh: async () => { refreshes += 1; return boundAsset } },
   })
-  const out = await h.run('tdai_knowledge_call', { knowledge_id: 'cg-1', tool_name: 'search' })
-  assert.ok(out.includes('没有绑定团队知识资源'))
+  const error = await failureOf(h.run('tdai_knowledge_call', { knowledge_id: 'cg-1', tool_name: 'search' }))
+  assert.match(error.message, /没有绑定团队知识资源/)
   assert.equal(refreshes, 0, '没有资产的分支已由 ensure 处理（带失败冷却），这里不该再打网关')
 }
 
-console.log('knowledge tools tests passed: 越权拒绝 / 参数透传 / isError 语义 / 缺参 / fail-open / schema / 会话解析 / 陈旧资产刷新对齐')
+// ── 12) status: empty 与模型可见投影（render 把 nextAction 折成末行）──────────
+{
+  const h = harness({ asset: boundAsset, client: { call: { ok: true, text: '   ' } } })
+  const tool = h.tools.get('tdai_knowledge_call')
+  const value = await tool.execute({ knowledge_id: 'cg-1', tool_name: 'search' }, { agent: { session: { id: 's1' } } })
+  assert.equal(value.status, 'empty')
+  assert.deepEqual(Object.keys(value).sort(), ['content', 'nextAction', 'status'])
+  const content = tool.output.render({}, value)
+  assert.equal(content[0].type, 'text')
+  assert.ok(content[0].text.split('\n').pop().startsWith('next: '), 'render 的末行必须是 next: …')
+  assert.ok(!content[0].text.includes('"status"'), 'render 不吐 JSON，只给正文与下一步')
+}
+
+console.log('knowledge tools tests passed: 越权拒绝 / 参数透传 / isError 语义 / 缺参 / fail-open / schema / 会话解析 / 陈旧资产刷新对齐 / 结构化 status')

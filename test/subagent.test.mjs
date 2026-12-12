@@ -384,7 +384,7 @@ const FULL_FACETS = { identity: true, memory: true, skills: true, knowledge: tru
   // (a) 子会话 + 已装资产：**直接执行**，不再被策略拒绝
   {
     const h = make({}, { asset: { knowledge: [resource] } })
-    assert.equal(await h.call(CHILD), '结果原文', '子会话应能直接调用知识工具')
+    assert.equal((await h.call(CHILD)).content, '结果原文', '子会话应能直接调用知识工具')
     assert.equal(h.calls.executed, 1, '子会话的调用应真的打到知识服务')
   }
   // (b) 子会话 + 缓存未就绪：按知识面补一次 ensure，再执行
@@ -410,24 +410,24 @@ const FULL_FACETS = { identity: true, memory: true, skills: true, knowledge: tru
     registerKnowledgeTools(ctx, runtime)
     const tool = tools.find((t) => t.name === 'tdai_knowledge_call')
     const out = await tool.execute({ knowledge_id: 'k1', tool_name: 'explore' }, { agent: { session: CHILD } })
-    assert.equal(out, '冷启动结果', '缓存未就绪时子会话应补加载后执行')
+    assert.equal(out.content, '冷启动结果', '缓存未就绪时子会话应补加载后执行')
     assert.equal(h.calls.ensure, 1, '且只补一次')
   }
   // (c) 仍没有绑定资源：给的是"未绑定"而不是"子 agent 被拒"
   {
     const h = make({}, { asset: { knowledge: [] } })
-    const childMsg = await h.call(CHILD)
-    assert.ok(childMsg.includes('没有绑定团队知识资源'), `子会话应走正常路径，实际：${childMsg}`)
+    const childMsg = await h.call(CHILD).then(() => null, (e) => e.message)
+    assert.ok(childMsg && childMsg.includes('没有绑定团队知识资源'), `子会话应走正常路径，实际：${childMsg}`)
     assert.ok(!childMsg.includes('子 agent 会话'), '不该再出现"子会话已降级"的拒绝文案')
-    const parentMsg = await h.call(PARENT)
-    assert.ok(parentMsg.includes('没有绑定团队知识资源'), `父会话同上，实际：${parentMsg}`)
+    const parentMsg = await h.call(PARENT).then(() => null, (e) => e.message)
+    assert.ok(parentMsg && parentMsg.includes('没有绑定团队知识资源'), `父会话同上，实际：${parentMsg}`)
   }
   // (d) 防御路径：知识面被显式关掉时给可解释的文案
   {
     const off = { subagent: true, inherit: false, identity: false, memory: false, skills: false, knowledge: false }
     const h = make({}, { asset: { knowledge: [resource] }, policy: off })
-    const msg = await h.call(CHILD)
-    assert.ok(msg.includes('知识侧已被策略关闭'), `知识面关闭时应可解释，实际：${msg}`)
+    const msg = await h.call(CHILD).then(() => null, (e) => e.message)
+    assert.ok(msg && msg.includes('知识侧已被策略关闭'), `知识面关闭时应可解释，实际：${msg}`)
     assert.equal(h.calls.executed, 0, '知识面关闭时不该打知识服务')
   }
 }

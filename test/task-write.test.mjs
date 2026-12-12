@@ -70,6 +70,13 @@ const okCreate = (task_id = 'task-aaaaaaaaaa', title = '补插件文档') => ({
   title, description: undefined, source_type: 'manual', status: 'running',
 })
 
+/** 失败一律抛出（宿主只把 throw 标成 isError）；拿 message 看文案与 next 行。 */
+async function failureOf(promise) {
+  const error = await promise.then(() => null, (e) => e)
+  assert.ok(error instanceof Error, '应当抛出错误，而不是返回一段说明文字')
+  return error
+}
+
 // ── 1) 注册形状：4 个工具，parameters 必须是 JSON Schema 对象根 ────────────────
 {
   const h = harness()
@@ -170,31 +177,32 @@ const okCreate = (task_id = 'task-aaaaaaaaaa', title = '补插件文档') => ({
 // ── 7) 缺 title / 缺 task_id：本地拦下，不打网络 ────────────────────────────
 {
   const h = harness()
-  assert.ok((await h.call('tdai_task_add', {})).includes('缺少 title'))
-  assert.ok((await h.call('tdai_task_update', { note: 'x' })).includes('缺少 task_id'))
-  assert.ok((await h.call('tdai_task_update', { task_id: 'task-1' })).includes('至少要给'))
-  assert.ok((await h.call('tdai_task_delete', {})).includes('缺少 task_id'))
+  assert.ok((await failureOf(h.call('tdai_task_add', {}))).message.includes('缺少 title'))
+  assert.ok((await failureOf(h.call('tdai_task_update', { note: 'x' }))).message.includes('缺少 task_id'))
+  assert.ok((await failureOf(h.call('tdai_task_update', { task_id: 'task-1' }))).message.includes('至少要给'))
+  assert.ok((await failureOf(h.call('tdai_task_delete', {}))).message.includes('缺少 task_id'))
   assert.equal(h.calls.length, 0, '参数不全时一次网络都不该打')
 }
 
 // ── 8) status 枚举本地拦（省一次 400 往返）──────────────────────────────────
 {
   const h = harness({ client: { metaListTasks: { items: [] } } })
-  assert.ok((await h.call('tdai_task_list', { status: 'done' })).includes('running'))
-  assert.ok((await h.call('tdai_task_update', { task_id: 'task-1', status: 'done' })).includes('running'))
+  assert.ok((await failureOf(h.call('tdai_task_list', { status: 'done' }))).message.includes('running'))
+  assert.ok((await failureOf(h.call('tdai_task_update', { task_id: 'task-1', status: 'done' }))).message.includes('running'))
   assert.equal(h.calls.length, 0)
 }
 
 // ── 9) 开关 / userKey 缺失：明确拒绝，零网络 ────────────────────────────────
 {
   const off = harness({ taskWriteEnabled: false })
-  const offText = await off.call('tdai_task_add', { title: 'x' })
-  assert.ok(offText.includes('待办写入未启用') && offText.includes('设置'), `开关关时应指路，实际：${offText}`)
+  const offError = await failureOf(off.call('tdai_task_add', { title: 'x' }))
+  assert.ok(offError.message.includes('待办写入未启用') && offError.message.includes('设置'), `开关关时应指路，实际：${offError.message}`)
+  assert.match(offError.message, /^next: /m, '失败要给 next 行')
   assert.equal(off.calls.length, 0)
 
   const noKey = harness({ hasUserKey: false })
-  const keyText = await noKey.call('tdai_task_add', { title: 'x' })
-  assert.ok(keyText.includes('User Key'), `缺 userKey 应点名，实际：${keyText}`)
+  const keyError = await failureOf(noKey.call('tdai_task_add', { title: 'x' }))
+  assert.ok(keyError.message.includes('User Key'), `缺 userKey 应点名，实际：${keyError.message}`)
   assert.equal(noKey.calls.length, 0)
 }
 
@@ -203,10 +211,12 @@ const okCreate = (task_id = 'task-aaaaaaaaaa', title = '补插件文档') => ({
   const h = harness({
     client: { metaCreateTask: new Error('[tdai-memory] /v3/meta/task/create HTTP 401 code=401 unauthorized: missing_user_key') },
   })
-  const text = await h.call('tdai_task_add', { title: 'x', dedupe: false })
+  const error = await failureOf(h.call('tdai_task_add', { title: 'x', dedupe: false }))
+  const text = error.message
   assert.ok(text.includes('missing_user_key'), `应原样转达服务端原因，实际：${text}`)
   assert.ok(text.includes('401'), '应带 HTTP 状态')
   assert.ok(!text.includes('暂时不可用'), '写侧绝不能复用读侧那句兜底文案（会变成假成功）')
+  assert.match(text, /^next: /m, '401 要直接告诉模型怎么补 key')
   assert.ok(h.logs.some((l) => l.includes('task/create')), '失败同时要落插件日志')
 }
 {
@@ -214,23 +224,24 @@ const okCreate = (task_id = 'task-aaaaaaaaaa', title = '补插件文档') => ({
   const forbidden = harness({
     client: { metaDeleteTasks: new Error('[tdai-memory] /v3/meta/task/delete HTTP 403 code=403 permission_denied: caller is not resource owner') },
   })
-  assert.ok((await forbidden.call('tdai_task_delete', { task_id: 'task-1' })).includes('只能改自己创建的'), '403 应解释权限口径')
+  assert.ok((await failureOf(forbidden.call('tdai_task_delete', { task_id: 'task-1' }))).message.includes('只能改自己创建的'), '403 应解释权限口径')
   const missing = harness({
     client: { metaUpdateTask: new Error('[tdai-memory] /v3/meta/task/update HTTP 404 code=404 task_not_found: not found: task-1') },
   })
-  assert.ok((await missing.call('tdai_task_update', { task_id: 'task-1', status: 'completed' })).includes('已被删除'), '404 应说明原因')
+  assert.ok((await failureOf(missing.call('tdai_task_update', { task_id: 'task-1', status: 'completed' }))).message.includes('已被删除'), '404 应说明原因')
   // 网络层：fetch 的真实原因在 cause 里
   const down = harness({ client: { metaListTasks: Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } }) } })
-  const downText = await down.call('tdai_task_list', {})
-  assert.ok(downText.includes('ECONNREFUSED'), `网络失败应带 cause.code，实际：${downText}`)
+  const downError = await failureOf(down.call('tdai_task_list', {}))
+  assert.ok(downError.message.includes('ECONNREFUSED'), `网络失败应带 cause.code，实际：${downError.message}`)
 }
 
 // ── 11) delete：失败明细 / 成功后清记录 ─────────────────────────────────────
 {
   const session = 'sess-delete'
   const h = harness({ client: { metaDeleteTasks: { deleted_ids: [], failed: [{ task_id: 'task-1', reason: 'not_found' }] } } })
-  const failed = await h.call('tdai_task_delete', { task_id: 'task-1' })
-  assert.ok(failed.includes('删除失败'), `failed 非空时要报错，实际：${failed}`)
+  const failedError = await failureOf(h.call('tdai_task_delete', { task_id: 'task-1' }))
+  assert.ok(failedError.message.includes('删除失败'), `failed 非空时要报错，实际：${failedError.message}`)
+  assert.match(failedError.message, /^next: /m)
 
   const ok = harness({ client: { metaDeleteTasks: { deleted_ids: ['task-1'], failed: [] } } })
   await ok.call('tdai_task_delete', { task_id: 'task-1' })

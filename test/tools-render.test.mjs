@@ -26,7 +26,7 @@ function harness({ readEnabled = true, searchL1 } = {}) {
     readEnabled: () => readEnabled,
     identityFor: () => ({ session_id: 's1', team_id: 't', agent_id: 'a', user_id: 'u' }),
     log: () => {},
-    client: { searchL1: searchL1 ?? (async () => 'L1-SENTINEL-RESULT') },
+    client: { attemptSearchL1: searchL1 ?? (async () => 'L1-SENTINEL-RESULT') },
   })
   return tools
 }
@@ -46,10 +46,11 @@ function harness({ readEnabled = true, searchL1 } = {}) {
 // ── 2) 未启用时的拒绝文案同样要能到达模型 ──────────────────────────────────
 {
   const tool = harness({ readEnabled: false }).get('tdai_memory_query')
-  const value = await tool.execute({ limit: 3 })
-  const content = tool.output.render({ limit: 3 }, value)
-  assert.ok(content[0].text.includes('未启用'),
-    `读侧关闭时必须把拒绝文案交给模型，实际：${content[0].text}`)
+  const error = await tool.execute({ limit: 3 }).then(() => null, (e) => e)
+  assert.ok(error instanceof Error, '读侧关闭时必须抛出，而不是返回一段说明文字（宿主只把 throw 标成 isError）')
+  assert.ok(error.message.includes('未启用'),
+    `读侧关闭时必须把拒绝文案交给模型，实际：${error.message}`)
+  assert.match(error.message, /^next: /m, '拒绝时要在末行给下一步')
 }
 
 // ── 3) 规范值必须满足声明的 output.schema（string）────────────────────────

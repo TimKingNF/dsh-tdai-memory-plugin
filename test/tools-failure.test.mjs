@@ -31,7 +31,6 @@ const ENDPOINT = 'http://127.0.0.1:8420'
 // 直接写成 'sk-...' 会让本文件成为提交前的扫描命中项（值本身是假的，但扫描器不认）。
 const API_KEY = ['sk', 'API', 'SECRET', 'should', 'never', 'leak'].join('-')
 const realFetch = globalThis.fetch
-
 const jsonResponse = (status, body, { ok = status >= 200 && status < 300 } = {}) => ({
   ok,
   status,
@@ -152,6 +151,11 @@ const WRITE_CALLS = [
 
 // ── 1) 验收矩阵：8 个只读工具 × 3 种失败形态 = 24 格 ──────────────────────────
 // 每格：不等于「（无结果）」+ 带分类词。这是完备性证据，替代"每个 op 声明空值语义"的表。
+/** 读侧失败也改成抛出（宿主只把 throw 标成 isError），统一取 message 做断言。 */
+const failureText = (promise) => promise.then(() => '', (error) => {
+  assert.ok(error instanceof Error, '失败必须抛出，而不是返回一段说明文字')
+  return error.message
+})
 {
   const cells = []
   for (const [formLabel, handler, keyword] of FAILURE_FORMS) {
@@ -159,7 +163,7 @@ const WRITE_CALLS = [
     try {
       const { readTools } = harness()
       for (const [name, args] of READ_CALLS) {
-        const text = await readTools.get(name).execute(args)
+        const text = await failureText(readTools.get(name).execute(args))
         cells.push([formLabel, name, text])
         assert.notEqual(text, '（无结果）', `[${formLabel}] ${name} 把失败说成了空结果`)
         assert.ok(!text.includes('（无结果）'), `[${formLabel}] ${name} 文案里仍出现「（无结果）」：${text}`)
@@ -176,7 +180,7 @@ const WRITE_CALLS = [
   stubFetch(async () => jsonResponse(400, { code: 'missing_user_key', message: 'missing user key' }))
   try {
     const { readTools } = harness()
-    const text = await readTools.get('tdai_memory_search').execute({ query: '我叫什么' })
+    const text = await failureText(readTools.get('tdai_memory_search').execute({ query: '我叫什么' }))
     assert.ok(text.includes('HTTP 400'), `失败文案必须带状态码，实际：${text}`)
     assert.ok(text.includes('missing user key'), `服务端 message 必须转达，实际：${text}`)
     assert.ok(!text.includes('（无结果）'), `4xx 不得伪装成空结果，实际：${text}`)
@@ -188,7 +192,7 @@ const WRITE_CALLS = [
 {
   stubFetch(async () => jsonResponse(503, {}))
   try {
-    const text = await harness().readTools.get('tdai_memory_query').execute({ limit: 3 })
+    const text = await failureText(harness().readTools.get('tdai_memory_query').execute({ limit: 3 }))
     assert.ok(text.includes('HTTP 503'), `实际：${text}`)
     assert.ok(!text.includes('（无结果）'), `实际：${text}`)
   } finally { globalThis.fetch = realFetch }
@@ -199,7 +203,7 @@ const WRITE_CALLS = [
   stubFetch(async () => { throw timeoutError() })
   try {
     const { readTools, logs } = harness()
-    const text = await readTools.get('tdai_memory_search').execute({ query: 'q' })
+    const text = await failureText(readTools.get('tdai_memory_search').execute({ query: 'q' }))
     assert.ok(text.includes('请求超时'), `实际：${text}`)
     assert.ok(text.includes('5000ms'), `要写明实际生效的超时预算，实际：${text}`)
     assert.ok(logs.some((l) => l.includes('/v3/atomic/search failed:')), `失败必须留日志，实际：${logs.join(' | ')}`)
@@ -210,7 +214,7 @@ const WRITE_CALLS = [
 {
   stubFetch(async () => { throw abortError() })
   try {
-    const text = await harness().readTools.get('tdai_memory_search').execute({ query: 'q' })
+    const text = await failureText(harness().readTools.get('tdai_memory_search').execute({ query: 'q' }))
     assert.ok(text.includes('请求已取消'), `实际：${text}`)
     assert.ok(!text.includes('请求超时'), `取消不能报成超时，实际：${text}`)
   } finally { globalThis.fetch = realFetch }
@@ -220,7 +224,7 @@ const WRITE_CALLS = [
 {
   stubFetch(async () => { throw networkError() })
   try {
-    const text = await harness().readTools.get('tdai_memory_search').execute({ query: 'q' })
+    const text = await failureText(harness().readTools.get('tdai_memory_search').execute({ query: 'q' }))
     assert.ok(text.includes('ECONNREFUSED'), `网络层要给 cause.code，实际：${text}`)
     assert.ok(!text.includes('127.0.0.1'), `不得泄露 host，实际：${text}`)
     assert.ok(!text.includes('8420'), `不得泄露 port，实际：${text}`)
@@ -255,7 +259,7 @@ const WRITE_CALLS = [
       ['tdai_read_scene', { path: '不存在的场景.md' }],
       ['tdai_skill_view', { skill_name: 'nope' }],
     ]) {
-      const text = await readTools.get(name).execute(args)
+      const text = await failureText(readTools.get(name).execute(args))
       assert.ok(text.includes('HTTP 404'), `${name}：失败必须报状态码，实际：${text}`)
       assert.ok(!text.includes('（无结果）'), `${name}：失败不能塌成空结果，实际：${text}`)
     }
@@ -282,7 +286,7 @@ const WRITE_CALLS = [
 {
   stubFetch(async () => jsonResponse(401, { code: 'missing_user_key' }))
   try {
-    const text = await harness().readTools.get('tdai_memory_search').execute({ query: 'q' })
+    const text = await failureText(harness().readTools.get('tdai_memory_search').execute({ query: 'q' }))
     assert.ok(text.includes('HTTP 401'), `实际：${text}`)
     assert.ok(text.includes('code=missing_user_key'), `只有业务码时也要转达，实际：${text}`)
     assert.ok(!text.includes('（无结果）'), `实际：${text}`)
@@ -293,7 +297,7 @@ const WRITE_CALLS = [
 {
   stubFetch(async () => jsonResponse(200, { code: 40001, message: 'query too long' }))
   try {
-    const text = await harness().readTools.get('tdai_memory_search').execute({ query: 'q' })
+    const text = await failureText(harness().readTools.get('tdai_memory_search').execute({ query: 'q' }))
     assert.ok(text.includes('code=40001'), `实际：${text}`)
     assert.ok(text.includes('query too long'), `实际：${text}`)
   } finally { globalThis.fetch = realFetch }
@@ -349,8 +353,9 @@ const WRITE_CALLS = [
     try {
       const { tools } = harness()
       for (const [name, args] of WRITE_CALLS) {
-        const text = await tools.get(name).execute(args)
+        const text = await tools.get(name).execute(args).then(() => null, (e) => e?.message ?? '')
         cells += 1
+        assert.ok(text, `[${formLabel}] ${name}：写侧失败必须抛出（宿主只把 throw 标成 isError），实际返回了值`)
         assert.ok(text.includes('待办写入失败'),
           `[${formLabel}] ${name}：写侧失败必须明说写入失败，实际：${text}`)
         assert.ok(!text.includes('暂时不可用'),
@@ -389,7 +394,7 @@ const WRITE_CALLS = [
     try {
       const { readTools } = harness()
       for (const [name, args] of READ_CALLS) {
-        seen.push([name, await readTools.get(name).execute(args)])
+        seen.push([name, await failureText(readTools.get(name).execute(args))])
       }
     } finally { globalThis.fetch = realFetch }
   }

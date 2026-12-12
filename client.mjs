@@ -79,7 +79,14 @@ function mapL1Items(data) {
 function annotateEmptyRefs(data) {
   const items = data?.items
   if (!Array.isArray(items) || items.length === 0) return ''
-  const empty = items
+  // 只认 read_page 那种引用条目（有 `ref` 或 `content` 键）。
+  // list_pages / search 这类返回的是 `{id,title,path,description}` 目录条目，把它们
+  // 当引用去算会把整份目录误报成「引用没取到内容」：实测 2026-12-12 `list_pages`
+  // 40 条 → 末尾多出一行「40 个引用没取到内容：?、?、…」。模型会把那句话当故障。
+  const refs = items.filter((it) => it && typeof it === 'object'
+    && (Object.hasOwn(it, 'ref') || Object.hasOwn(it, 'content')))
+  if (refs.length === 0) return ''
+  const empty = refs
     .filter((it) => !String(it?.content ?? '').trim())
     .map((it) => String(it?.ref ?? '?'))
   if (empty.length === 0) return ''
