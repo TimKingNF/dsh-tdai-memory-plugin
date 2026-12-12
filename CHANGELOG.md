@@ -31,6 +31,84 @@
 
 ## [Unreleased]
 
+### 读侧：召回 ROI 面板改为 portal + 不透明表面（与用量面板观感一致）
+
+- **两轮根因**：① 宿主的菜单底色 `--dsw-specific-menu` 是半透明的（浅色 `#fcfdfeb3` /
+  深色 `#303136a3`），第一版漏了 `backdrop-filter` 与 `--dsw-elevation-prominent` 的
+  0.5px 描边；② 补上之后浅色仍会透字 —— 因为用量面板背后是页面背景，而本面板浮在
+  聊天正文上方，30% 的透明把正文透上来；容器内的 `backdrop-filter` 还会被 backdrop
+  root 吃掉。
+- **解法**：面板 `createPortal` 到 `document.body`（`react-dom` 加入客户端 bundle 的
+  外部依赖，与 shell 共用同一实例），定位改成视口内 fixed：宽 `min(420, vw-24)`、左右夹
+  12px、上下按可用空间翻边并限高；滚动时跟着重算而不是关闭。
+- **表面改为不透明**：`background-color: var(--dsw-alias-bg-layer-1)` 打底 + 叠一层
+  `linear-gradient(var(--dsw-specific-menu), …)` 保住宿主色系 —— 浅色≈纯白、深色≈`#2b2c30`，
+  背后是什么都透不上来；描边 / 抬升阴影 / 圆角 / 12-18 字号行高与用量面板一致，
+  面板里不写死任何颜色。
+- 核验：深色真机截图（`docs/recall-roi-panel-dark.png`）；浅色做的是数值核验
+  （`bg-layer-1` 在不透明底上合成，结构上不可能透字），未留像素截图。
+- 测试：`test/recall-roi-pill.test.mjs` 的皮肤断言改成「必须有不透明底面 + 菜单色调叠层 +
+  描边/阴影 + 不出现写死颜色」，并保留翻边断言。
+
+### 读侧：召回 ROI 自审计（每轮图标 + 设置页统计）
+
+- 新增 `lib/recall-roi.mjs`（口径 / 接线 / 两条只读路由）与 `lib/recall-roi-store.mjs`（落盘）。
+  两个指标：**召回 token 成本与占比**、**强/弱引用与引用率**；范围是 L2 场景 + 云端 skill
+  （2026-12-12 决定：L1 原子记忆不建条目统计，只计成本）。
+- 成本口径含**按需拉起的正文**：本轮 `tdai_read_scene` / `tdai_skill_view` 的结果 tokens 也计入
+  召回成本与占比 —— 只算注入块会系统性低估（单条 L2 摘要实测最长 8,530 字符，比整块索引还贵）。
+- 引用分档：强引用 = 工具调用命中条目 path / name（正文进过上下文）；弱引用 = 回答正文出现该条
+  的结构性 clue（场景路径 / skill 名 / 文件路径 / 反引号片段）。抽不出 clue 的条目记「不可判定」，
+  不进分母。面板给命中原句片段 —— 这是「点名 / 取正文率」，**不是**语义使用率，盲区写进文档。
+- 展示：`conversation.chat.assistant-actions` 插槽注入每轮图标（`order:999` 排到用量之后；
+  宿主无「用量之后」插槽，结构变化时退回 copy/branch 之间）；设置页新增「召回 ROI」Tab，
+  按工作区×agent 给召回最多 Top-5 / 最少 Bottom-5 L2 与零引用类型清单（≥10 次召回 0 引用 →
+  **建议**降权/停注，不自动执行）。
+- 落盘：`<DSH_HOME>/storages/tdai-memory-plugin/recall-roi.json`；turns 环 300、items 上限 1500、
+  800ms 合并 + tmp/rename 原子写；损坏备份 `.corrupt-<ts>` 后从空表继续（与 ds-bot 台账的
+  「损坏即停写」相反，因为审计数据可再生）。只落 id / 类型 / ≤80 字标签 / 计数 / 时间戳。
+- 两条只读路由：`/api/tdai-memory/recall-roi/turn`、`/api/tdai-memory/recall-roi/stats`
+  （`no-store`；无 `client-connection` 时不注册，采集照常）。
+- `lib/recall.mjs`：`budgetedRecalledL1()` 改返回 `{block, kept}`；折叠行摘要的 L1 条数改用
+  **真正进块**的条数（预算砍掉的不再算进摘要）；注入后上报审计，`recallRoiEnabled=false` 时不上报。
+- 新开关 `recallRoiEnabled`（volatile，默认开，`TDAI_MEMORY_RECALL_ROI_ENABLED`）；关 = 不采集 /
+  不落盘 / 不出图标，**召回行为逐字节不变**。
+- 测试：新增 `test/recall-roi.test.mjs`（clue 口径 / 强弱势 / 展开成本 / 不可判定 / Top-Bottom /
+  零引用样本下限 / 环形上限 / 损坏备份 / 服务层结算）与 `test/recall-roi-route.test.mjs`
+  （两条路由 404/no-store、每轮一次上报、只报 L2+skill、开关关闭不上报）；
+  `settings-card(-render)` 两处夹具跟着转 `client.recall-roi.tsx`；`recall.test.mjs` 锁摘要按 kept 计数。
+- 口径与未闭合清单见 [docs/recall-roi.zh-CN.md](docs/recall-roi.zh-CN.md)。
+
+### 工具输出契约：14 个工具的失败统一抛出，错误与拒绝都带 `next:` 行
+
+- 新增 `TdaiToolError` / `fail()`：失败**抛出**而不是返回说明文本 —— 宿主只把
+  throw 标成 `isError:true`（`dsh-tools/lib/pipeline.js:705-731` / `868-880`），
+  返回字符串永远是「成功」，模型只能靠措辞分辨。至此外覆 14/14 工具：只读 8、
+  写侧 4、知识 2。`（无结果）` 仍是成功（真的查到了空），不跟着抛。
+- 写侧：`taskWriteFailure` 改为返回 `{message, nextAction}`；401/403/404/网络四类
+  各给一条可执行的 next；开关/身份/User Key/异常四类 wrapper 拒绝也改抛；回调内的
+  本地拦截（缺 title、缺 task_id、至少要给 note 或 status、status 枚举、删除失败）
+  逐个改抛。
+- 只读：`readFailureText` 改为 `{message, nextAction}`；未启用/无身份/`ok:false`/
+  内部异常四类改抛。
+- `tdai_knowledge_call` 输出改为对象 `{ status: 'ok' | 'empty', content, nextAction? }`，
+  `render` 输出「正文 + 末行 `next: …`」；七处失败分支（未启用 / 策略关闭 / 无绑定资源 /
+  未绑定 id / 缺 `tool_name` / 服务端 isError / 内部异常）各带一条可执行的 next。
+- `tdai_knowledge_tools` 同步：未绑定 id、清单拉取失败也抛。
+- 顺手修一个真机试出来的假告警：`annotateEmptyRefs` 靠 `items` 猜形状，`list_pages` 的目录条目
+  （ `{id,title,path}`，本就没有 `content`）被当成「引用没取到内容」，末尾多一行
+  「40 个引用没取到内容：?、?、…」。现在只认带 `ref` / `content` 键的条目；
+  回归在 `test/knowledge-retry.test.mjs` 第 7 段。
+- 测试：`knowledge-tools` / `task-write` / `tools-render` 的失败断言改
+  `assert.rejects` 或 `failureText()` 并锁 `^next: `；`tools-failure` 的只读 24 格 +
+  写侧 12 格改成「必须抛出、分类词不变」；新增用例 12 锁 `status:'empty'` 与
+  render 末行；`subagent` 三处、`tools-failure` 一处的返回值形状跟进。
+- 顺手修一个「测试本来是绿的但是空的」：`tools-render` 的 fixture 写 `client.searchL1`，
+  工具实际调 `attemptSearchL1`；旧 catch 把 TypeError 吞成通用文案，用例 1 拿那段
+  文案自己跟自己比。改成抛出后立刻暴露，fixture 已修。
+- 机制四条与推广清单（先错误语义、后结构化；写侧优先于只读）见
+  [docs/tool-output-contract.md](docs/tool-output-contract.md)。
+
 ### 读侧：删除 `tdai:user-l2` system 段（L2 只走动态召回）
 
 - `tdai:user-l2`（order 521）删除：L2 场景索引从 2026-12 起随每轮召回消息注入，该段默认恒空，
