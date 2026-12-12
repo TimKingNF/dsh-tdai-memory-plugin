@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>四种 harness 的机制账本 · 2026-12-11</title>
+<style>
+  :root{
+    --bg:#0b0c0f; --panel:#14161c; --panel2:#1b1f27; --line:#2a3040;
+    --fg:#e9ecf3; --muted:#8b93a7; --amber:#ffb347; --teal:#57d4c2;
+    --red:#ff6b6b; --violet:#9d8cff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:var(--bg);color:var(--fg);
+    font-family:"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;overflow:hidden}
+  #viewport{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+  #stage{width:1600px;height:900px;position:relative;overflow:hidden;
+    background:radial-gradient(1200px 700px at 78% -10%,#16202b 0%,#0b0c0f 62%);
+    box-shadow:0 40px 120px rgba(0,0,0,.75);transform-origin:center center}
+  #bar{position:absolute;left:0;top:0;height:3px;background:linear-gradient(90deg,var(--amber),var(--violet));width:8%;z-index:9;transition:width .25s}
+  .slide{position:absolute;inset:0;padding:64px 84px 0;display:none;flex-direction:column;gap:26px}
+  .slide.active{display:flex}
+  h2{font-size:40px;line-height:1.25;font-weight:700;letter-spacing:.5px}
+  h2 em{font-style:normal;color:var(--amber)}
+  .sub{font-size:20px;color:var(--muted);line-height:1.55}
+  .kicker{font-size:15px;letter-spacing:3px;color:var(--muted);text-transform:uppercase}
+  .big{font-size:132px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-2px}
+  .big small{font-size:40px;font-weight:600;color:var(--muted);letter-spacing:0}
+  .row{display:flex;gap:22px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:26px 28px;flex:1}
+  .card h3{font-size:22px;margin-bottom:10px}
+  .card p{font-size:16px;color:var(--muted);line-height:1.6}
+  .tag{display:inline-block;font-size:13px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);margin-right:6px}
+  .tag.p0{color:var(--red);border-color:#5a2a2a}
+  .tag.p1{color:var(--amber);border-color:#5a442a}
+  .tag.p2{color:var(--teal);border-color:#28524c}
+  table{width:100%;border-collapse:collapse;font-size:16px}
+  th,td{text-align:left;padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-size:14px;letter-spacing:1px;color:var(--muted);font-weight:600}
+  td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  tr:last-child td{border-bottom:none}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;color:#c9d3e6}
+  .strip{margin-top:auto;margin-bottom:118px;font-size:15px;color:var(--muted);
+    border-left:3px solid var(--line);padding-left:14px;line-height:1.6}
+  footer{position:absolute;left:84px;right:84px;bottom:96px;display:flex;justify-content:space-between;
+    font-size:13px;color:#5d6679;letter-spacing:1px}
+  #nav{position:absolute;left:0;right:0;bottom:0;height:76px;display:flex;align-items:center;
+    justify-content:space-between;padding:0 40px;border-top:1px solid #1a1e27;z-index:8;background:rgba(11,12,15,.85)}
+  #dots{display:flex;gap:9px}
+  #dots i{width:9px;height:9px;border-radius:50%;background:#333a49;cursor:pointer;display:block;transition:.2s}
+  #dots i.on{background:var(--amber);transform:scale(1.25)}
+  .btn{width:40px;height:40px;border-radius:50%;border:1px solid #2c3242;background:#151821;color:#aeb6c8;
+    font-size:16px;cursor:pointer}
+  .btn:hover{border-color:#4a5468;color:#fff}
+  #count{font-size:14px;color:#7b839a;font-variant-numeric:tabular-nums;min-width:72px;text-align:right}
+  .cover{justify-content:center;gap:30px}
+  .cover h1{font-size:76px;line-height:1.12;font-weight:800;letter-spacing:-1px}
+  .cover .meta{font-size:18px;color:var(--muted);line-height:1.9}
+  .accentline{width:120px;height:6px;background:var(--amber);border-radius:3px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+  .kpi{display:flex;gap:46px;align-items:flex-end;margin-top:8px}
+  .kpi div{flex:1}
+  .kpi .lbl{font-size:16px;color:var(--muted);margin-top:10px;line-height:1.45}
+  svg{display:block}
+  .quote{font-size:19px;line-height:1.7;color:#cfd6e6;border-left:4px solid var(--amber);padding-left:18px}
+  @media print{
+    html,body{overflow:visible;background:#fff}
+    #viewport{position:static;display:block}
+    #stage{transform:none!important;width:1600px;height:auto;box-shadow:none}
+    .slide{position:static;display:flex!important;height:900px;page-break-after:always;
+      background:#0b0c0f;color:#e9ecf3}
+    #nav,#bar,footer{display:none}
+  }
+</style>
+</head>
+<body>
+<div id="viewport"><div id="stage">
+  <div id="bar"></div>
+
+  <!-- 1 封面 -->
+  <section class="slide active cover">
+    <div class="kicker">harness teardown · 2026-12-11</div>
+    <h1>四种 harness 的<br>机制账本</h1>
+    <div class="accentline"></div>
+    <div class="meta">
+      Claude Code 2.1.345（无源码）· opencode dev@f7c122cc · Codex rust-v0.177.1 · dsh 0.2.2-rc.5<br>
+      结论 → 对比 → 差距 → 可排期清单；产物在 <span class="mono">docs/research/harness-teardown/</span>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <div class="card"><h3 style="color:#e9ecf3">Claude</h3><p style="color:#c9d3e6">分三层<br><span style="color:#8b93a7">易变内容赶出 prefix</span></p></div>
+      <div class="card"><h3 style="color:#e9ecf3">opencode</h3><p style="color:#c9d3e6">epoch<br><span style="color:#8b93a7">冻结前缀 + 增量注入</span></p></div>
+      <div class="card"><h3 style="color:#e9ecf3">Codex</h3><p style="color:#c9d3e6">折叠<br><span style="color:#8b93a7">配置变更只留最新一条</span></p></div>
+      <div class="card" style="border-color:#5a442a"><h3 style="color:#ffb347">dsh</h3><p style="color:#c9d3e6">node 0<br><span style="color:#8b93a7">一改就整段重算</span></p></div>
+    </div>
+    <div class="strip">一句话：三家外部实现已经把「前缀要稳」工程化了，dsh 是唯一把 system prompt 做成一条会话消息的——这不是风格差异，是每次切 plan mode 都在付的一笔钱。</div>
+  </section>
+
+  <!-- 2 一句话结论 -->
+  <section class="slide">
+    <div class="kicker">一句话结论</div>
+    <h2>dsh 的短板不是缺机制，是<em>三处「机制在、没接线」</em></h2>
+    <div class="kpi">
+      <div><div class="big">55.0<small>%</small></div><div class="lbl">本机默认路由的压缩提前点<br>窗口的 45% 白白不用</div></div>
+      <div><div class="big" style="color:var(--amber)">3<small>处</small></div><div class="lbl">预算 / 阈值 / 压缩锁<br>都是接线问题，不是能力缺口</div></div>
+      <div><div class="big" style="color:var(--teal)">9<small>条</small></div><div class="lbl">可排期方案 P0×3 P1×3 P2×3<br>23–27 人日（含测量基建）</div></div>
+    </div>
+    <div class="strip">最便宜的一处：压缩触发点只改一个配置键 + 一个内核比例项，本机可用上下文直接从 55% 回到 80%。最危险的一处：一次崩溃会让会话永久失去自动压缩。</div>
+  </section>
+
+  <!-- 3 底数 -->
+  <section class="slide">
+    <div class="kicker">底数</div>
+    <h2>12 份取证文件、4,646 行，四家的证据强度并不对等</h2>
+    <table>
+      <tr><th>对象</th><th>版本锚点</th><th>证据来源</th><th>可核强度</th></tr>
+      <tr><td>Claude Code</td><td class="mono">2.1.345</td><td>官方文档 + 官方博客 + 单一二手逆向</td><td style="color:var(--red)">无公开源码，块清单级细节只有一家</td></tr>
+      <tr><td>opencode</td><td class="mono">dev@f7c122cc</td><td>源码（sparse clone，5 个目录）</td><td>约 200 处 <span class="mono">路径:行</span>，抽核 6 处</td></tr>
+      <tr><td>Codex</td><td class="mono">rust-v0.177.1</td><td>源码 53 个 <span class="mono">.rs</span> + 3 个 <span class="mono">.md</span></td><td>未覆盖全仓（app-server 未读）</td></tr>
+      <tr><td>dsh</td><td class="mono">0.2.2-rc.5</td><td>本机各插件包 <span class="mono">src/*.ts</span> + 官方 docs</td><td style="color:var(--teal)">517+ 处 <span class="mono">file:line</span></td></tr>
+    </table>
+    <div class="strip">这四行的强度差，决定了对比表里每一格的置信度：dsh 一列几乎全部源码可核；Claude 一列是文档口径，凡出现「约/疑似」的地方都只能算推断。</div>
+  </section>
+
+  <!-- 4 判定口径 -->
+  <section class="slide">
+    <div class="kicker">判定口径</div>
+    <h2>同一件事两种说法时，只有四种结局，不许含糊</h2>
+    <div class="grid2">
+      <div class="card"><h3>四态裁决</h3><p><b>一致</b>／<b>版本漂移</b>／<b>矛盾</b>／<b>本机查无</b>。<br>每条都要能指向一行源码，否则不进正文。</p></div>
+      <div class="card"><h3>三态标注</h3><p>有资料支撑／推断（必须写推翻条件）／未闭合。<br>代号、百分比、阈值这类数字，一律回原文取。</p></div>
+    </div>
+    <div class="card"><h3>一条硬规矩：阈值必须钉住路由</h3><p>同一台机器上，两条路由算出来的压缩触发点分别是 <b>55.0%</b> 和 <b>80.0%</b>。跨 harness 比「压缩阈值」时如果不写路由，比的是两个不同的东西。</p></div>
+    <div class="strip">本轮因此改写了 16 处跨文件冲突，撤回 4 条流行断言（Landlock、previous_response_id、AGENTS.md 消息粒度、minimal 无压缩）。</div>
+  </section>
+
+  <!-- 5 55 vs 80 -->
+  <section class="slide">
+    <div class="kicker">最该修的一处</div>
+    <h2>压缩提前点：不是 80%，本机路由是 <em>55.0%</em></h2>
+    <div style="display:flex;gap:40px;align-items:flex-start">
+      <div style="flex:1.15">
+        <svg viewBox="0 0 820 250" role="img" style="width:100%;height:auto;max-width:820px" aria-label="压缩触发点刻度">
+          <rect x="20" y="60" width="780" height="54" rx="8" fill="#1b1f27" stroke="#2a3040"/>
+          <rect x="20" y="60" width="429" height="54" rx="8" fill="#57d4c2" opacity=".22"/>
+          <rect x="449" y="60" width="351" height="54" fill="url(#hatch)" opacity=".18"/>
+          <defs><pattern id="hatch" width="8" height="8" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
+            <line x1="0" y1="0" x2="0" y2="8" stroke="#ff6b6b" stroke-width="3"/></pattern></defs>
+          <line x1="449" y1="40" x2="449" y2="132" stroke="#ffb347" stroke-width="4"/>
+          <text x="449" y="28" fill="#ffb347" font-size="24" font-weight="700" text-anchor="middle">55.0% · 550,464</text>
+          <line x1="644" y1="40" x2="644" y2="132" stroke="#57d4c2" stroke-width="3" stroke-dasharray="6 6"/>
+          <text x="644" y="152" fill="#57d4c2" font-size="20" text-anchor="middle">80% · 另一条路由</text>
+          <text x="20" y="205" fill="#8b93a7" font-size="18">0</text>
+          <text x="800" y="205" fill="#8b93a7" font-size="18" text-anchor="end">1,000,000</text>
+        </svg>
+      </div>
+      <div style="flex:.85">
+        <div class="mono" style="background:#0f1218;border:1px solid #232a38;border-radius:10px;padding:18px 20px;line-height:1.85">
+messageBudget = W − reserved<br>
+pressureBudget = messageBudget − headroom<br>
+threshold = floor(min(W×0.8, pressureBudget))
+        </div>
+        <p class="sub" style="margin-top:16px">本机：1,000,000 − 384,000 − 65,536 = <b style="color:var(--amber)">550,464</b><br>
+        <span style="font-size:16px">真凶不是 0.8，是两个绝对量减法项，且 reserved 取了适配器输出上限的全量。</span></p>
+      </div>
+    </div>
+    <table style="margin-top:14px">
+      <tr><th>路由（窗口 / 输出预留）</th><th class="num">触发点</th><th class="num">占窗口</th><th>谁 binding</th></tr>
+      <tr><td>本机 opencode-go/deepseek-v4.1-flash　1,000,000 / 384,000</td><td class="num" style="color:#ffb347">550,464</td><td class="num" style="color:#ffb347">55.0%</td><td>headroom 项</td></tr>
+      <tr><td>opencode-go/claude-haiku-5-5　1,000,000 / 128,000</td><td class="num">800,000</td><td class="num">80.0%</td><td>0.8W</td></tr>
+      <tr><td>通用　128,000 / 8,000</td><td class="num">54,272</td><td class="num">42.4%</td><td>headroom 项</td></tr>
+    </table>
+    <div class="strip">修法：headroomRatio（窗口比例，默认 0.1）+ reservedCompletionTokensCap（默认 65,536），两键缺省时行为逐字节不变。0.25 人日配置 + 1–1.5 人日内核。</div>
+  </section>
+
+  <!-- 6 前缀策略四方 -->
+  <section class="slide">
+    <div class="kicker">同一道题的四种答案</div>
+    <h2>四家都在解「哪一段可以变」，只有 dsh 不敢动那条消息</h2>
+    <table>
+      <tr><th>对象</th><th>做法</th><th>代价</th></tr>
+      <tr><td>Claude</td><td>按变化频率分三层，用户可改的东西<b>全部赶出 system prompt</b>（CLAUDE.md 走 reminder）</td><td>指令会随压缩被摘要掉，「规则写在哪层」变成隐性约束</td></tr>
+      <tr><td>opencode</td><td>12 个指令源按<b>跨会话共享度</b>排序（agent 源在最后），变更下发 diff，epoch 冻结前缀</td><td>任何渲染字节变化都算 miss，靠测试不变量守住</td></tr>
+      <tr><td>Codex</td><td>system prompt 降级成 <b>input[0]</b> 一条 developer 消息，内容哈希做身份；配置变更请求侧折叠</td><td>碎片注册表 + 哨兵 + 哈希 + 去重四套机制并行</td></tr>
+      <tr><td style="color:#ffb347">dsh</td><td style="color:#ffb347">system 是 <b>surface node 0 的一条消息</b>：文本一变就地替换，整段前缀失效</td><td style="color:#ffb347">切 plan mode / 换模型 / 换 persona 都触发——恰好是最频繁的动作</td></tr>
+    </table>
+    <div style="margin-top:8px">
+      <div class="kicker" style="margin-bottom:10px">切一次 plan mode 后，需要重算的前缀范围（定性示意，非实测比例）</div>
+      <svg viewBox="0 0 1430 190" role="img" style="width:100%;height:auto;max-width:1430px" aria-label="四家前缀失效范围">
+        <g font-size="17" fill="#e9ecf3">
+          <text x="0" y="28">Claude</text>
+          <rect x="120" y="12" width="960" height="22" rx="6" fill="#1b1f27" stroke="#2a3040"/>
+          <rect x="120" y="12" width="8" height="22" rx="4" fill="#57d4c2"/>
+          <text x="1108" y="29" fill="#57d4c2">≈0 · 模式是前置状态</text>
+
+          <text x="0" y="76">opencode</text>
+          <rect x="120" y="60" width="960" height="22" rx="6" fill="#1b1f27" stroke="#2a3040"/>
+          <rect x="120" y="60" width="88" height="22" rx="4" fill="#57d4c2"/>
+          <text x="1108" y="77" fill="#57d4c2">仅 agent 源之后的尾部</text>
+
+          <text x="0" y="124">Codex</text>
+          <rect x="120" y="108" width="960" height="22" rx="6" fill="#1b1f27" stroke="#2a3040"/>
+          <rect x="120" y="108" width="8" height="22" rx="4" fill="#57d4c2"/>
+          <text x="1108" y="125" fill="#57d4c2">≈0 · 折叠成新消息</text>
+
+          <text x="0" y="172" fill="#ffb347">dsh</text>
+          <rect x="120" y="156" width="960" height="22" rx="6" fill="#1b1f27" stroke="#5a2a2a"/>
+          <rect x="120" y="156" width="960" height="22" rx="6" fill="#ff6b6b" opacity=".55"/>
+          <text x="1108" y="173" fill="#ff6b6b">全部 · node 0 在历史最前</text>
+        </g>
+      </svg>
+    </div>
+    <div class="strip">dsh 更严的一处：SECTION_ORDERS 用显式 order + code-unit 名字序，跨机器确定，且允许插件在表内占位；另三家的顺序要么靠文档，要么是硬编码数组。</div>
+  </section>
+
+  <!-- 7 三处没接线 -->
+  <section class="slide">
+    <div class="kicker">三处「机制在、没接线」</div>
+    <h2>改造成本低，是因为零件已经躺在那里</h2>
+    <div class="row">
+      <div class="card"><h3 style="color:var(--red)">预算</h3><p>token-meter 已挂载、自陈「makes no loop decisions」；全仓 <span class="mono">maxTurns|maxSteps</span> 零命中。四家里唯一「有尺子不用」。</p><p style="margin-top:10px;color:#c9d3e6">修：插件挂 pre-step，软着陆 + <span class="mono">agent.cancel({kind:'hook'})</span> 硬停。<b>零内核改动</b>，2–2.5 人日。</p></div>
+      <div class="card"><h3 style="color:var(--amber)">压缩阈值</h3><p>两个绝对量减法项把 1M 窗口压到 55%；同一份配置里另一条路由才是 80%。</p><p style="margin-top:10px;color:#c9d3e6">修：一个配置键 + 一个比例项，缺省不变行为。1.25–1.75 人日。</p></div>
+      <div class="card"><h3 style="color:var(--teal)">压缩锁</h3><p>孤立 <span class="mono">compaction/start</span> 没有回收路径，放行条件只在 fork/seed 时写。<b>一次崩溃 = 会话永久失去自动压缩</b>。</p><p style="margin-top:10px;color:#c9d3e6">修：插件先做可观测，内核加 abandon 事件。4–5 人日，风险最高，放最后。</p></div>
+    </div>
+    <div class="strip">另有一条更隐蔽：流里没有 finish chunk 时被默认成 stop，于是走成功路径执行那个半截的 tool-call——唯一「半截调用被执行」的口子。</div>
+  </section>
+
+  <!-- 8 五处更严 -->
+  <section class="slide">
+    <div class="kicker">别拆</div>
+    <h2>五处比另三家都严，拆掉就是退步</h2>
+    <table>
+      <tr><th>机制</th><th>严格在哪</th><th>代价</th></tr>
+      <tr><td>值/渲染双契约</td><td>工具 body 只准返回无损 JSON；模型 schema 是白名单投影，execute 结构上不可能泄漏到 wire</td><td>写工具多一层校验</td></tr>
+      <tr><td>重试与执行隔离</td><td>工具执行在 finish 判定之后，失败 attempt 不进历史——<b>结构上不可能二次执行</b></td><td>无</td></tr>
+      <tr><td>持久化 fail-closed</td><td>进工具体前必 flush，崩溃后重放能补齐</td><td>IO 开销</td></tr>
+      <tr><td>并行 model-order</td><td>严格按模型序提交，abort 也合成结果保配对</td><td>队头阻塞、审批拖慢整批</td></tr>
+      <tr><td>fork seed + 深度单调</td><td>seed 到最后一次 turn/end，深度不可降</td><td>编排灵活性</td></tr>
+    </table>
+    <div class="quote">这五条指向同一条公理：<b>模型看到的内容必须已经记进日志。</b>任何「省一点」的改动，都不能拿它换。</div>
+  </section>
+
+  <!-- 9 九条方案 -->
+  <section class="slide">
+    <div class="kicker">可排期清单</div>
+    <h2>九条方案，P0 三条都不碰内核骨架</h2>
+    <table>
+      <tr><th>#</th><th>方案</th><th>关键动作</th><th class="num">人日</th></tr>
+      <tr><td><span class="tag p0">P0-1</span></td><td>预算执行</td><td>软着陆消息 + 临时 pre-execute 门 + hook 硬停</td><td class="num">2–2.5</td></tr>
+      <tr><td><span class="tag p0">P0-2</span></td><td>压缩触发点</td><td>headroomRatio + reservedCap，55% → 80%</td><td class="num">1.25–1.75</td></tr>
+      <tr><td><span class="tag p0">P0-3</span></td><td>压缩锁回收</td><td>孤立 start 可观测 + abandon 事件</td><td class="num">4–5</td></tr>
+      <tr><td><span class="tag p1">P1-1</span></td><td>两把刀统一单位</td><td>spill 12,500 token 与 pruner 8,192 code point 合一</td><td class="num">2–3</td></tr>
+      <tr><td><span class="tag p1">P1-2</span></td><td>子代理结果显性化</td><td>outputSchema 透传 + settlement 加 status/usage/locator</td><td class="num">1.5–2</td></tr>
+      <tr><td><span class="tag p1">P1-3</span></td><td>权限规则表</td><td>tool×action×resource，经 pre-execute 返回 ask</td><td class="num">2–2.5</td></tr>
+      <tr><td><span class="tag p2">P2</span></td><td>错误身份 / 空转层 / 断流归一</td><td>nextAction 字段、挂上 auto-review、无 finish 判 error</td><td class="num">2.5–3.5</td></tr>
+    </table>
+    <div style="margin-top:10px">
+      <div class="kicker" style="margin-bottom:12px">建议实施顺序（按依赖排，不按优先级）</div>
+      <div style="display:flex;align-items:center;gap:10px;font-size:16px;flex-wrap:nowrap">
+        <span style="background:#2a1b1b;border:1px solid #5a2a2a;color:#ff9c9c;border-radius:8px;padding:9px 12px">P0-2 · 1.5d</span>
+        <span style="color:#4a5468">→</span>
+        <span style="background:#2a1b1b;border:1px solid #5a2a2a;color:#ff9c9c;border-radius:8px;padding:9px 12px">P0-1 · 2.5d</span>
+        <span style="color:#4a5468">→</span>
+        <span style="background:#2a2118;border:1px solid #5a442a;color:#ffcf8f;border-radius:8px;padding:9px 12px">P1-1 · 3d</span>
+        <span style="color:#4a5468">→</span>
+        <span style="background:#2a2118;border:1px solid #5a442a;color:#ffcf8f;border-radius:8px;padding:9px 12px">P1-2 · 2d</span>
+        <span style="color:#4a5468">→</span>
+        <span style="background:#2a2118;border:1px solid #5a442a;color:#ffcf8f;border-radius:8px;padding:9px 12px">P1-3 · 2.5d</span>
+        <span style="color:#4a5468">→</span>
+        <span style="background:#17282a;border:1px solid #28524c;color:#9be3d6;border-radius:8px;padding:9px 12px">P0-3 · 5d（动持久化，押后）</span>
+        <span style="color:#4a5468">→</span>
+        <span style="background:#17282a;border:1px solid #28524c;color:#9be3d6;border-radius:8px;padding:9px 12px">P2 · 3.5d</span>
+      </div>
+    </div>
+    <div class="strip">逐条相加 21.25–25.25 人日，加 2 人日测量基建 → 23.25–27.25。测量不用自建：session-query + tokenUsage 投影 + sessionStats 就够。</div>
+  </section>
+
+  <!-- 10 已排除 -->
+  <section class="slide">
+    <div class="kicker">否定也是交付</div>
+    <h2>八条流行做法，我建议一条都不抄</h2>
+    <table>
+      <tr><th>候选</th><th>为什么排除</th></tr>
+      <tr><td>provider 原生加密压缩</td><td>压缩结果不可读即不可审计，与 append-only 可重放冲突</td></tr>
+      <tr><td>Code Mode 收编工具</td><td>dsh 已有 PTC executor，再加一套执行语义是重复造</td></tr>
+      <tr><td>文件级 /undo 快照</td><td>与 surface 语义正交，远端副作用不可回滚，买的是后悔药不是正确性</td></tr>
+      <tr><td>LSP 运行时</td><td>opencode V2 自己已把 LSP 退到配置面；等于引入语言服务生命周期</td></tr>
+      <tr><td>把 tools.guard 铺满全包</td><td>每处都是同步开销，stock 三处已覆盖真边界</td></tr>
+      <tr><td>给 spill 加行数上限</td><td>行数不是成本单位，加了就是第三把刀</td></tr>
+      <tr><td>system prompt 改成 input[0]</td><td>改协议层，影响适配/缓存/回放，只为「前缀可审计」不值</td></tr>
+      <tr><td>auto mode 分类器</td><td>每个待审动作一次模型调用，把确定性换成概率；单人场景不划算</td></tr>
+    </table>
+    <div class="strip">判据统一：凡是「为省一点而破坏一条更难重建的公理」的，一律不进方案。</div>
+  </section>
+
+  <!-- 11 审计实数 -->
+  <section class="slide">
+    <div class="kicker">审计</div>
+    <h2>独立复跑抓出的四处错，改完再交</h2>
+    <div class="kpi">
+      <div><div class="big" style="color:var(--teal)">17/17</div><div class="lbl">外部链接可达<br>（16/17 内容相符）</div></div>
+      <div><div class="big" style="color:var(--teal)">40/40</div><div class="lbl">dsh file:line<br>0 处错指</div></div>
+      <div><div class="big" style="color:var(--teal)">72/72</div><div class="lbl">方案八项齐备<br>子任务 48/48 带判据</div></div>
+    </div>
+    <table style="margin-top:6px">
+      <tr><th>被改掉的错</th><th>实际</th></tr>
+      <tr><td>docs.claude.com「302 → code.claude.com」</td><td>301 → platform.claude.com/docs/en/*</td></tr>
+      <tr><td>成本「21–27 人日」</td><td>逐条相加 21.25–25.25，加基建 2 → 23.25–27.25</td></tr>
+      <tr><td>「压缩提前点 42%」</td><td>那是 128K 示例；本机路由 55.0%</td></tr>
+      <tr><td>把限定断言引成无条件</td><td>影响面只到 leading-only 路由与新 series 起点</td></tr>
+    </table>
+  </section>
+
+  <!-- 12 边界与下一步 -->
+  <section class="slide">
+    <div class="kicker">边界与下一步</div>
+    <h2>一项改动都没跑，收益数字全是待测基线</h2>
+    <div class="row">
+      <div class="card"><h3>确定</h3><p>压缩提前点 55.0%（可离线复算）<br>三处没接线、五处更严（源码可核）<br>Codex / opencode 的机制形状（源码抽样）</p></div>
+      <div class="card"><h3 style="color:var(--amber)">未闭合</h3><p>所有收益百分比（没跑过）<br>Codex 只读 53 个文件<br>opencode 200 处路径只抽核 6 处<br>Claude 无源码，「约」都是推断</p></div>
+      <div class="card"><h3 style="color:var(--teal)">建议下一步</h3><p><b>① 先做 P0-2</b>（1.5 人日，当天可见）<br><b>② 再写 P0-1 插件</b>（零内核改动）<br><b>③ P0-3 押后</b>，它要动持久化语义</p></div>
+    </div>
+    <div style="margin-top:26px;display:flex;flex-direction:column;gap:20px">
+      <div class="kicker">讲的时候只记这三句</div>
+      <div style="display:flex;gap:18px;align-items:flex-start">
+        <div style="font-size:34px;font-weight:800;color:#ffb347;line-height:1">01</div>
+        <div style="font-size:22px;line-height:1.5">三家已经把「哪一段可以变」工程化了，<b>dsh 只有一条消息可动</b>——切的还是最高频的动作。</div>
+      </div>
+      <div style="display:flex;gap:18px;align-items:flex-start">
+        <div style="font-size:34px;font-weight:800;color:#ffb347;line-height:1">02</div>
+        <div style="font-size:22px;line-height:1.5">最便宜的一刀不是改 0.8，是<b>两个绝对量减法项</b>：55% → 80%，1.5 人日。</div>
+      </div>
+      <div style="display:flex;gap:18px;align-items:flex-start">
+        <div style="font-size:34px;font-weight:800;color:#ffb347;line-height:1">03</div>
+        <div style="font-size:22px;line-height:1.5">收益一个字都还没落地：<b>一项没跑</b>，能离线复算的只有那个 55.0%。</div>
+      </div>
+    </div>
+    <div class="strip">报告全文 <span class="mono">00-REPORT.md</span>（345 行）+ 12 份取证文件 4,646 行，全在 <span class="mono">docs/research/harness-teardown/</span>。每个数字都能回查到某一行源码或某条链接。</div>
+    <footer><span>四种 harness 的机制账本</span><span>2026-12-11 · Asia/Hong_Kong</span></footer>
+  </section>
+
+  <div id="nav">
+    <button class="btn" id="prev" aria-label="上一页">‹</button>
+    <div id="dots"></div>
+    <div style="display:flex;align-items:center;gap:14px">
+      <button class="btn" id="next" aria-label="下一页">›</button>
+      <span id="count">1 / 12</span>
+    </div>
+  </div>
+</div></div>
+
+<script>
+(function(){
+  var slides=[].slice.call(document.querySelectorAll('.slide'));
+  var dots=document.getElementById('dots');
+  var count=document.getElementById('count');
+  var bar=document.getElementById('bar');
+  var i=0;
+  slides.forEach(function(_,k){var d=document.createElement('i');d.onclick=function(){go(k)};dots.appendChild(d)});
+  var ds=[].slice.call(dots.children);
+  function go(k){
+    i=Math.max(0,Math.min(slides.length-1,k));
+    slides.forEach(function(s,n){s.classList.toggle('active',n===i)});
+    ds.forEach(function(d,n){d.classList.toggle('on',n===i)});
+    count.textContent=(i+1)+' / '+slides.length;
+    bar.style.width=((i+1)/slides.length*100)+'%';
+  }
+  document.getElementById('prev').onclick=function(){go(i-1)};
+  document.getElementById('next').onclick=function(){go(i+1)};
+  document.addEventListener('keydown',function(e){
+    if(['ArrowRight','PageDown',' ','Spacebar','Enter'].indexOf(e.key)>=0){e.preventDefault();go(i+1)}
+    else if(['ArrowLeft','PageUp'].indexOf(e.key)>=0){e.preventDefault();go(i-1)}
+    else if(e.key==='Home'){e.preventDefault();go(0)}
+    else if(e.key==='End'){e.preventDefault();go(slides.length-1)}
+  });
+  function fit(){
+    var s=Math.min(window.innerWidth/1600,window.innerHeight/900);
+    document.getElementById('stage').style.transform='scale('+s+')';
+  }
+  window.addEventListener('resize',fit);
+  fit();go(0);
+})();
+</script>
+</body>
+</html>
