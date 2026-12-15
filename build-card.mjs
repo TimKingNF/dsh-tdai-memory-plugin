@@ -31,7 +31,6 @@ export async function buildCardText({ entry = join(here, 'client.card.tsx') } = 
     external: [
       '@deepseek-ai/cordis',
       '@deepseek-ai/dsh-client-store',
-      '@deepseek-ai/dsh-client-ui-slots',
       // react / jsx-runtime 必须 external：由 shell 提供同一份实例，
       // 否则 bundle 内嵌第二份 React，hooks 与 slot 渲染的 React 实例不匹配直接崩溃。
       'react',

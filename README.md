@@ -12,7 +12,7 @@ MemoryProxy's core memory capabilities — L2/L3 injection, single-agent L1 reca
 injection, session-context injection — **natively into the DSH process**. No MemoryProxy forwarding layer is
 involved and credentials never leave the process.
 
-> **Version 0.9.0** · read the [CHANGELOG](CHANGELOG.md) · docs: [DSH 0.2.2 adaptation audit & verification](docs/dsh-0.2.2-adaptation.md) · [DSH 0.1.7-rc.1 compatibility audit & migration](docs/dsh-0.1.7-migration.md) ·
+> **Version 0.9.1** · read the [CHANGELOG](CHANGELOG.md) · docs: [DSH 0.3.0-rc.2 adaptation check](docs/dsh-0.3.0-adaptation.md) · [DSH 0.2.2 adaptation audit & verification](docs/dsh-0.2.2-adaptation.md) · [DSH 0.1.7-rc.1 compatibility audit & migration](docs/dsh-0.1.7-migration.md) ·
 > [prompt-injection design notes (中文)](docs/prompt-design.zh-CN.md) ·
 > [construction blueprint (中文)](docs/prompt-injection-redesign.md)
 
@@ -22,14 +22,15 @@ involved and credentials never leave the process.
 
 | Component | Tested version | Notes |
 | --- | --- | --- |
-| DeepSeek Harness (DSH) | **`0.2.2-rc.1`** | 0.8.1 verified live on it (npm `latest`); `0.2.1-rc.5` also verified live (0.5.0's baseline was `0.1.7-rc.1`) |
+| DeepSeek Harness (DSH) | **`0.2.2-rc.5`** / **`0.3.0-rc.2`** | 0.2.2-rc.1 verified live; 0.2.2-rc.5 is the local runtime; 0.3.0-rc.2 contract-diffed and rehearsed in an isolated profile (no live model-request smoke yet — see the adaptation doc) |
 | [TencentDB-Agent-Memory](https://github.com/TencentCloud/TencentDB-Agent-Memory) | **`v2.0.1`** | MemoryCore / MemoryKnowledge HTTP API |
 
-Since 0.8.1 the manifest declares `engines.dsh: ">=0.2.1-rc.5 <0.3.0-0"` and `engines.node: ">=24.9.0"`.
+The manifest declares `engines.dsh` since 0.8.1 (since 0.9.1: `">=0.2.1-rc.5 <0.4.0-0"`) and `engines.node: ">=24.9.0"`.
 Before that the manifest had neither `engines.dsh` nor an `@deepseek-ai/dsh*` peerDependency, so DSH's
 compatibility gate had nothing to judge and passed the plugin on every runtime — including ones it had
-never run on. The gate now decides for real: `0.2.1-rc.5` / `0.2.2-rc.1` pass, `0.2.0-rc.2` and
-`0.3.0-rc.1` are rejected. Audit, contract-by-contract evidence and the still-unverified smoke items:
+never run on. The gate now decides for real: `0.2.1-rc.5` through `0.3.x` pass, `0.2.0-rc.2` and `0.4.0+`
+are rejected. Contract-by-contract evidence and the still-unverified smoke items:
+[docs/dsh-0.3.0-adaptation.md](docs/dsh-0.3.0-adaptation.md) and
 [docs/dsh-0.2.2-adaptation.md](docs/dsh-0.2.2-adaptation.md).
 
 0.5.0 migrated the plugin from the DSH `0.1.2-rc.1` API to `0.1.7-rc.1`. That upgrade **removed three

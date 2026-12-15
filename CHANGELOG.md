@@ -31,6 +31,24 @@
 
 ## [Unreleased]
 
+### 兼容 DSH 0.3.0-rc.2（双线：0.2.1-rc.5 ～ 0.3.x）
+
+- **engines.dsh**：`>=0.2.1-rc.5 <0.3.0-0` → `>=0.2.1-rc.5 <0.4.0-0`。0.3.0-rc.2 下官方闸门
+  `evaluatePluginCompatibility` 由返回冲突改为通过；0.2.2-rc.5 仍通过。
+- **assemble 会话解析**：DSH 0.3 把 `AssembleContext` 的公开会话字段从 `agent.session` 改为
+  `session`（运行时两份都给）。`lib/sections.mjs` 新增并导出 `assembleSession(context)`，优先
+  `session`、回落 `agent.session`，`tdai:state` 与 `system-prompt/assemble` 两处改走它。
+- **工具 host**：0.3 起 `ToolDefinition` 缺省只允许本地 host，远端/SSH 目标会话调用会
+  `HOST_UNSUPPORTED`。14 个 `tdai_*` 工具在 `lib/tools.mjs` 三处注册点都显式声明
+  `host: 'independent'`（工具只做本机 HTTP，不随目标机器走；0.2 宿主忽略该字段）。
+- **schemastery**：依赖 `^3.18.4` → `^3.20.0`（对齐 0.3 宿主的 3.20.x），并用重水合测试锁住
+  `toJSON()` → 宿主 `new z()` 的语义。
+- **测试**：新增 `test/dsh-0.3-contract.test.mjs`；`test/sections.test.mjs` 增加 session-only
+  `AssembleContext` 用例。隔离 0.3.0-rc.2 宿主实测 `--dump-config` 出现 `tdai-memory` 行、
+  `--dump-config-schema` 诊断与无插件基线差集为 0、隔离 web 启动页面 bundle 清单含
+  `dsh-tdai-memory-plugin/client.js`。证据与仍未冒烟的项见
+  [docs/dsh-0.3.0-adaptation.md](docs/dsh-0.3.0-adaptation.md)。
+
 ### 读侧：召回 ROI 面板改为 portal + 不透明表面（与用量面板观感一致）
 
 - **两轮根因**：① 宿主的菜单底色 `--dsw-specific-menu` 是半透明的（浅色 `#fcfdfeb3` /

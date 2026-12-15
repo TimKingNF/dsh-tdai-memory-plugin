@@ -46,7 +46,7 @@ function harness(cfgOverrides = {}, assetOverrides = {}) {
   return { ctx, listeners, runtime, cfg, asset }
 }
 
-async function runAssemble(listeners, sessionId = 's1') {
+async function runAssemble(listeners, sessionId = 's1', shape = 'agent') {
   const handler = listeners['system-prompt/assemble']
   assert.ok(handler, '应注册 system-prompt/assemble listener')
   const assembly = {
@@ -63,7 +63,10 @@ async function runAssemble(listeners, sessionId = 's1') {
     tools: [],
     variables: {},
   }
-  const context = { agent: { session: { id: sessionId } }, scope: {}, signal: undefined }
+  // 0.2 的 AssembleContext 只有 agent；0.3 公开契约换成 session（运行时仍两份都给）
+  const context = shape === 'session'
+    ? { session: { id: sessionId }, scope: {}, signal: undefined }
+    : { agent: { session: { id: sessionId } }, scope: {}, signal: undefined }
   return handler(assembly, context, async () => assembly)
 }
 
@@ -235,6 +238,15 @@ const sectionOf = (result, name) => result.sections.find((s) => s.name === name)
   assert.ok(!preamble.text.includes('记忆分四层'), '子会话总纲无记忆段落')
   assert.ok(preamble.text.includes('- `<tdai_knowledge_tools>`'), '子会话总纲保留知识行')
   assert.ok(preamble.text.includes('记忆、Skill、场景与团队知识都用 tdai_* 工具读写'), '工具说明照常')
+}
+
+// 9) DSH 0.3：AssembleContext 只给 session（agent 已从公开类型去掉）也产出同样的注入
+{
+  const { listeners } = harness()
+  const legacy = await runAssemble(listeners, 's1', 'agent')
+  const modern = await runAssemble(listeners, 's1', 'session')
+  assert.deepEqual(modern, legacy, 'session-only 上下文与 agent.session 上下文结果必须一致')
+  assert.ok(sectionOf(modern, 'tdai:session-context').text.length > 0, 'session-only 上下文必须注入身份块')
 }
 
 console.log('sections injection tests passed')
